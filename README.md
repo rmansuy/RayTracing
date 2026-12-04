@@ -1,84 +1,99 @@
 # RayTracing
 
-Un moteur de lancer de rayons (*ray tracing*) écrit en C++20, sans dépendance, qui dessine une voiture de sport sur une piste mouillée, de nuit.
+A ray tracer written from scratch in C++20, with no dependencies, that renders a sports car on a wet track at night: street lamps in the fog, a driver at the wheel, motion blur and a photographic look.
 
-![Rendu de nuit : voiture rouge sur piste mouillée, lampadaires et flou de vitesse](docs/rendu_nuit.jpg)
+![Night render: red sports car on a wet track, street lamps in the fog, motion blur](docs/night_render.jpg)
 
-La particularité du projet : **tout ce qui est dessiné est décrit dans un fichier texte**. La voiture, le décor, le ciel, les lumières, les matériaux et la caméra sont dans [`data/scene.txt`](data/scene.txt), sous forme de formules. Le programme ne contient que le moteur générique : calcul des rayons, matériaux et formes de base.
+What makes the project unusual: **everything that is drawn is described in a text file**. The car, the scenery, the sky, the lights, the materials and the camera all live in [`data/scene.txt`](data/scene.txt), written as formulas. The program itself only contains a generic engine: ray computation, materials and basic shapes.
 
-## Démarrage rapide
+## What is ray tracing?
 
-Prérequis : `clang++` avec C++20 (Xcode Command Line Tools sur macOS) et `make`.
+A digital camera records, for every pixel, the light that reaches the sensor from one direction. Ray tracing computes that light by following the path backwards, from the camera into the scene:
+
+1. **Camera rays.** For each pixel, a ray leaves the camera and goes through that pixel. The renderer finds the first object it hits (the *intersection*). With hundreds of rays per pixel, each slightly offset, edges are smooth and effects such as depth of field and motion blur appear naturally.
+2. **Shading.** At the hit point, the material decides what happens to the light:
+   - a **matte** surface (asphalt, tyre, fabric) scatters light in every direction: the renderer sends *shadow rays* towards each light source to check whether it is visible (soft shadows come from aiming at random points of a light of a given size), plus a random ray to collect the light bounced by the surroundings (*indirect lighting*);
+   - a **mirror-like** surface (chrome, car varnish, water) sends one reflected ray, slightly scattered when the surface is rough;
+   - **glass** splits the ray into a reflected and a refracted part, in proportions given by the Fresnel equations.
+3. **Recursion.** Each new ray is traced the same way, so reflections of reflections, light seen through a window, or the glow of a street lamp on a wet road all come out of the same few rules. A ray that hits nothing returns the colour of the sky.
+4. **Monte Carlo averaging.** Many of these choices are random (which point of the light, which bounce direction, which moment of the exposure). Averaging many random samples per pixel converges to the physically correct image; too few samples leave visible grain, which is why the renderer also includes a denoiser.
+5. **From light to picture.** The result is a *radiance* value per pixel, with no upper limit. Like a camera, the renderer then applies exposure, lens effects and a film response curve to obtain a displayable image.
+
+This is the same principle as the renderers used for film and product visualisation; this project implements it in about 3,000 lines of readable C++.
+
+## Quick start
+
+Requirements: `clang++` with C++20 support (Xcode Command Line Tools on macOS) and `make`.
 
 ```bash
 make run
 ```
 
-Cette commande compile le programme et produit `render.ppm` (1280×720, environ 2 minutes sur un Mac à 10 cœurs). Pour obtenir un PNG sur macOS :
+This compiles the program and writes `render.ppm` (1280×720, about 6 minutes on a 10-core Mac). To get a PNG on macOS:
 
 ```bash
 sips -s format png render.ppm --out render.png
 ```
 
-### Commandes `make`
+### `make` targets
 
-| Commande       | Effet                                                             |
+| Command        | Effect                                                            |
 |----------------|-------------------------------------------------------------------|
-| `make release` | compile en mode optimisé (`build/raytracing`)                    |
-| `make debug`   | compile avec les contrôles mémoire (AddressSanitizer, UBSan)      |
-| `make run`     | compile puis rend `data/scene.txt` dans `render.ppm`              |
-| `make clean`   | supprime `build/`, `render.ppm` et `render.png`                   |
+| `make release` | optimised build (`build/raytracing`)                              |
+| `make debug`   | build with memory and undefined-behaviour checks (ASan, UBSan)    |
+| `make run`     | build, then render `data/scene.txt` into `render.ppm`             |
+| `make clean`   | delete `build/`, `render.ppm` and `render.png`                    |
 
-### Ligne de commande
-
-```bash
-./build/raytracing [scene.txt] [sortie.ppm] [largeur] [rayons_par_pixel]
-```
-
-La largeur et le nombre de rayons par pixel remplacent ceux du fichier, en gardant ses proportions. C'est pratique pour un aperçu rapide :
+### Command line
 
 ```bash
-./build/raytracing data/scene.txt apercu.ppm 640 16
+./build/raytracing [scene.txt] [output.ppm] [width] [samples_per_pixel]
 ```
 
-Pour connaître la valeur d'une formule écrite avec les noms de la scène :
+The width and the number of samples per pixel override the values of the scene file, keeping its aspect ratio. Handy for a quick preview:
+
+```bash
+./build/raytracing data/scene.txt preview.ppm 640 16
+```
+
+To print the value of a formula written with the names defined in the scene:
 
 ```bash
 ./build/raytracing data/scene.txt --eval "body_half_width(1.2)"
 ```
 
-## Les scènes
+## Scenes
 
-| Fichier                                          | Contenu                                                                 |
+| File                                             | Content                                                                 |
 |--------------------------------------------------|-------------------------------------------------------------------------|
-| [`data/scene.txt`](data/scene.txt)               | nuit brumeuse après le coucher du soleil : pilote, lampadaires, route mouillée, flou de vitesse, effet HDR |
-| [`data/scene_jour.txt`](data/scene_jour.txt)     | la même voiture de jour, sous un ciel photographié                      |
-| `data/sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | photo du ciel (Poly Haven, licence CC0)                           |
+| [`data/scene.txt`](data/scene.txt)               | foggy night after sunset: driver, street lamps, wet track, motion blur, HDR look |
+| [`data/scene_day.txt`](data/scene_day.txt)       | the same car in daylight, under a photographed sky                      |
+| `data/sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | sky photo (Poly Haven, CC0 licence)                               |
 
 ```bash
-./build/raytracing data/scene_jour.txt jour.ppm
+./build/raytracing data/scene_day.txt day.ppm
 ```
 
-## Ce que fait le moteur
+## Engine features
 
-- **Géométrie** : plans, boîtes, ellipsoïdes, tores, cylindres et surfaces paramétriques (x, y, z formules de u, v), convertis en triangles. Un BVH (découpe SAH) accélère la recherche des intersections, ce qui permet d'afficher plus d'un million de triangles.
-- **Matériaux** : mat, métal, verre épais, vitre fine, peinture vernie (avec paillettes métallisées), lumière. Chaque matériau peut avoir une texture et un relief (*bump*) donnés par formule.
-- **Zones** (*regions*) : une formule change le matériau d'une partie d'un objet ou y perce un trou (vitres, prises d'air, lignes de la route, flaques).
-- **Lumière** : soleil ou lune avec ombres douces, ciel par formules ou par photo HDR équirectangulaire, lampes et projecteurs (phares avec coupure nette du faisceau, lampadaires), rebonds de lumière entre surfaces.
-- **Brouillard** : la lumière est atténuée le long des rayons, avec une densité qui peut diminuer en altitude, et le brouillard s'éclaire des lampes (halos, cônes de lumière), de la lune et du ciel.
-- **Caméra** : profondeur de champ, et flou de mouvement : les objets peuvent glisser (`shift`) ou tourner (`spin`) pendant la pose.
-- **Image** : débruitage qui préserve les contours, exposition, halo autour des lumières (*bloom*), étoiles de diffraction, effet « photo HDR » (contraste local, saturation), courbe de réponse type film.
-- **Défauts d'objectif** : vignettage, aberration chromatique et grain de pellicule, tous réglables.
-- **Rendu** : parallèle sur tous les cœurs, et identique d'une exécution à l'autre (graine aléatoire fixe par ligne).
+- **Geometry**: planes, boxes, ellipsoids, tori, cylinders and parametric surfaces (x, y, z as formulas of u, v), all turned into triangles. A bounding volume hierarchy (BVH, built with the surface area heuristic) keeps intersection tests fast with more than a million triangles.
+- **Materials**: matte, metal, solid glass, thin glass, varnished paint (with metallic flakes), emissive. Any material can have a colour texture and a surface relief (*bump*) given by formulas.
+- **Regions**: a formula changes the material of part of an object or cuts a hole in it (windows, air intakes, road markings, puddles, helmet visor).
+- **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces.
+- **Fog**: light is attenuated along every ray, with a density that can decrease with altitude; the fog scatters the light of the lamps (halos, light cones), of the moon and of the sky.
+- **Camera**: depth of field and motion blur: objects can slide (`shift`) or spin (`spin`) during the exposure.
+- **Image**: edge-preserving denoiser, exposure, bloom around bright lights, diffraction star rays, "HDR photo" look (local contrast, saturation), film-like tone curve.
+- **Lens and film defects**: vignetting, chromatic aberration and film grain, all adjustable.
+- **Rendering**: multithreaded on every core, and deterministic: the same scene always gives the same image (fixed random seed per row).
 
-## Le format de scène
+## Scene format
 
-Le fichier est découpé en sections `[type nom]` contenant des lignes `clé = valeur`. Les valeurs peuvent être des formules (`sin`, `noise`, `fbm`, `smoothstep`, fonctions et courbes définies dans le fichier, etc.). L'en-tête de [`data/scene.txt`](data/scene.txt) documente tout le format. En voici un extrait :
+The file is split into `[type name]` sections holding `key = value` lines. Values can be formulas (`sin`, `noise`, `fbm`, `smoothstep`, functions and curves defined in the file, etc.). The header of [`data/scene.txt`](data/scene.txt) documents the whole format. An excerpt:
 
 ```ini
 [variables]
 wheel_radius = 0.345
-travel = 1.0                    # distance parcourue pendant la pose (flou de vitesse)
+travel = 1.0                    # distance covered during the exposure (motion blur)
 
 [material asphalt]
 type = paint
@@ -86,7 +101,7 @@ color = 0.105 0.105 0.11
 shine = 0.04
 bump = 0.00015 * fbm(x * 55, 0.7, z * 55)
 
-[motion wheel_spin]             # les roues roulent sans glisser
+[motion wheel_spin]             # wheels roll without slipping
 spin = -travel/wheel_radius*180/pi
 
 [cylinder wheel_nut]
@@ -99,23 +114,23 @@ copies = wheels
 motion = wheel_spin
 ```
 
-Une clé mal orthographiée déclenche un avertissement au lancement, et chaque erreur indique son numéro de ligne.
+A misspelled key triggers a warning at start-up, and every error reports its line number.
 
-## Organisation du code
+## Code layout
 
-| Fichier                 | Rôle                                                           |
-|-------------------------|----------------------------------------------------------------|
-| `src/main.cpp`          | rendu : rayons, éclairage, ciel, caméra, post-traitement       |
-| `src/scene_loader.h`    | construction de la scène à partir du fichier                   |
-| `src/config.h`          | lecture du fichier de scène                                    |
-| `src/expr.h`            | langage de formules (analyse puis machine à pile)              |
-| `src/mesh.h`            | maillage triangulaire et BVH                                   |
-| `src/mesh_builders.h`   | formes de base converties en triangles                         |
-| `src/shapes.h`          | interface des objets, objets en mouvement                      |
-| `src/material.h`        | matériaux                                                      |
-| `src/hdr_image.h`       | lecture des images Radiance `.hdr`                             |
-| `src/vec3.h`, `src/ray.h` | vecteurs et rayons                                           |
+| File                      | Role                                                           |
+|---------------------------|----------------------------------------------------------------|
+| `src/main.cpp`            | rendering: rays, lighting, sky, fog, camera, post-processing   |
+| `src/scene_loader.h`      | builds the scene from the file                                 |
+| `src/config.h`            | reads the scene file                                           |
+| `src/expr.h`              | formula language (parser, then a stack machine)                |
+| `src/mesh.h`              | triangle mesh and BVH                                          |
+| `src/mesh_builders.h`     | basic shapes turned into triangles                             |
+| `src/shapes.h`            | object interface, moving objects                               |
+| `src/material.h`          | materials                                                      |
+| `src/hdr_image.h`         | Radiance `.hdr` image reader                                   |
+| `src/vec3.h`, `src/ray.h` | vectors and rays                                               |
 
-## Crédits
+## Credits
 
-La photo du ciel *Kloofendal 48d Partly Cloudy (Pure Sky)* vient de [Poly Haven](https://polyhaven.com/) et est sous licence CC0.
+The sky photo *Kloofendal 48d Partly Cloudy (Pure Sky)* comes from [Poly Haven](https://polyhaven.com/) and is licensed CC0.
