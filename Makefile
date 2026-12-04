@@ -17,7 +17,7 @@ DEBUG_OBJS   := $(call engine_objects,$(DEBUG_DIR)) $(DEBUG_DIR)/main.o
 RELEASE_FLAGS := $(WARNINGS) -O2 $(CXXFLAGS)
 DEBUG_FLAGS   := $(WARNINGS) -g -O0 -fsanitize=address,undefined $(CXXFLAGS)
 
-.PHONY: all release debug run clean test test-asan
+.PHONY: all release debug run clean test test-asan coverage
 
 all: release
 
@@ -61,6 +61,23 @@ test: $(TEST_DIR)/run_tests
 # The same tests with the memory and undefined-behaviour checks.
 test-asan:
 	$(MAKE) test TEST_DIR=$(BUILD)/tests-asan TEST_EXTRA="-fsanitize=address,undefined"
+
+# Share of the engine's lines run by the tests (clang source-based coverage).
+# Summary in the terminal; line by line in build/coverage/index.html.
+COV_DIR := $(BUILD)/tests-cov
+LLVM_COV := xcrun llvm-cov
+LLVM_PROFDATA := xcrun llvm-profdata
+ifneq ($(shell uname),Darwin)
+LLVM_COV := llvm-cov
+LLVM_PROFDATA := llvm-profdata
+endif
+coverage:
+	$(MAKE) $(COV_DIR)/run_tests TEST_DIR=$(COV_DIR) TEST_EXTRA="-fprofile-instr-generate -fcoverage-mapping"
+	LLVM_PROFILE_FILE=$(COV_DIR)/run.profraw ./$(COV_DIR)/run_tests
+	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/run.profraw -o $(COV_DIR)/run.profdata
+	$(LLVM_COV) show $(COV_DIR)/run_tests -instr-profile=$(COV_DIR)/run.profdata -format=html \
+		-output-dir=$(BUILD)/coverage -ignore-filename-regex='tests/'
+	$(LLVM_COV) report $(COV_DIR)/run_tests -instr-profile=$(COV_DIR)/run.profdata -ignore-filename-regex='tests/'
 
 $(TEST_DIR)/catch_amalgamated.o: $(CATCH_DIR)/catch_amalgamated.cpp $(CATCH_DIR)/catch_amalgamated.hpp
 	@mkdir -p $(dir $@)

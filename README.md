@@ -44,6 +44,7 @@ sips -s format png render.ppm --out render.png
 | `make run`     | build, then render `data/scene.txt` into `render.ppm`             |
 | `make test`    | build and run the unit tests                                      |
 | `make test-asan` | the same tests with the memory and undefined-behaviour checks   |
+| `make coverage` | run the tests and measure which lines of the engine they reach   |
 | `make clean`   | delete `build/`, `render.ppm` and `render.png`                    |
 
 ### Command line
@@ -130,10 +131,16 @@ make test
 |----------------------------|--------------------------------------------------------------------------------|
 | `tests/test_expr.cpp`      | formula language (precedence, built-ins, functions, curves, errors) and scene file reader |
 | `tests/test_geometry.cpp`  | ray-triangle hits, BVH against a brute-force search, shapes, placed copies, moving objects |
+| `tests/test_scene.cpp`     | every kind of object from a scene file, regions and holes, copies, mirror images, repetitions, motions, materials, scene errors |
+| `tests/test_lights.cpp`    | lamps (spotlights, cut-off, repeated, moving), fog settings, `.hdr` files, sky from a photo |
 | `tests/test_lighting.cpp`  | random sampling, Fresnel, refraction, lamp beams and cut-off, fog (against numerical integration), image filters, denoiser |
+| `tests/test_shading.cpp`   | the path tracer on tiny scenes with a known answer: lamp light, shadows, sun highlights, flakes, window panes, fog glow, camera and depth of field |
+| `tests/test_image.cpp`     | HDR look, bloom, diffraction rays, lens defects, film grain, development settings and chain, PPM files |
 | `tests/test_end_to_end.cpp` | whole renders: white furnace (a white ball under an even sky must vanish), same image whatever the number of threads, small reference scene compared with `tests/data/reference.ppm` |
 
 Run one group with a tag, e.g. `./build/tests/run_tests "[fog]"`.
+
+`make coverage` shows, for each file, the share of lines the tests run (about 99 %), and writes the line-by-line view to `build/coverage/index.html`.
 
 After a change meant to alter the pictures, check the new reference render and save it:
 

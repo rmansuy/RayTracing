@@ -2,6 +2,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
+
 #include "helpers.h"
 
 using Catch::Matchers::ContainsSubstring;
@@ -134,4 +136,44 @@ TEST_CASE("Unused keys and unknown sections give warnings", "[config]") {
     CHECK_THAT(out.str(), ContainsSubstring("fvo"));
     CHECK_THAT(out.str(), ContainsSubstring("unknown section type"));
     CHECK_THAT(out.str(), !ContainsSubstring("'fov'"));
+}
+
+TEST_CASE("Every built-in function and comparison", "[expr]") {
+    CHECK(eval("abs(-2)") == 2);
+    CHECK(eval("sqrt(9)") == 3);
+    CHECK(eval("pow(2, 10)") == 1024);
+    CHECK_THAT(eval("exp(1)"), WithinAbs(std::exp(1.0), 1e-12));
+    CHECK_THAT(eval("log(exp(2))"), WithinAbs(2, 1e-12));
+    CHECK_THAT(eval("tan(0.5)"), WithinAbs(std::tan(0.5), 1e-12));
+    CHECK_THAT(eval("asin(1)"), WithinAbs(std::asin(1.0), 1e-12));
+    CHECK_THAT(eval("acos(0)"), WithinAbs(std::acos(0.0), 1e-12));
+    CHECK_THAT(eval("atan(1)"), WithinAbs(std::atan(1.0), 1e-12));
+    CHECK_THAT(eval("atan2(1, -1)"), WithinAbs(std::atan2(1.0, -1.0), 1e-12));
+    CHECK(eval("ceil(1.2)") == 2);
+    CHECK(eval("round(2.5)") == 3);
+    CHECK(eval("sign(-3)") == -1);
+    CHECK(eval("sign(0)") == 0);
+    CHECK(eval("sign(4)") == 1);
+    CHECK(eval("2 <= 2") == 1);
+    CHECK(eval("1 >= 2") == 0);
+    CHECK(eval("3 == 3") == 1);
+    CHECK(eval("3 != 3") == 0);
+}
+
+TEST_CASE("Definition errors of the scene file", "[expr][config][errors]") {
+    CHECK_THROWS_WITH(eval("1", "[variables]\nsin = 2\n"), ContainsSubstring("'sin' is a built-in function name"));
+    CHECK_THROWS_WITH(eval("1", "[variables]\na = 1\n[function a]\nvalue = 2\n"),
+                      ContainsSubstring("the name 'a' is already used"));
+    CHECK_THROWS_WITH(eval("c(1)", "[curve c]\n0 1 2\n1 2\n"), ContainsSubstring("each point of a curve"));
+    CHECK_THROWS_WITH(eval("c(1)", "[curve c]\n1 1\n0 2\n"), ContainsSubstring("sorted by increasing position"));
+    CHECK_THROWS_WITH(eval("nothing(1)"), ContainsSubstring("unknown function 'nothing'"));
+}
+
+TEST_CASE("Values of a section: counts and rows", "[config]") {
+    const Config config = load_text("[variables]\nk = 2\n[copies list]\n1 2*k\n3 4\n[camera]\nup = 0 1\n");
+    const auto rows = config.get("copies", "list").rows();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0][1] == 4);
+    CHECK(rows[1][0] == 3);
+    CHECK_THROWS_WITH(config.get("camera").vec3("up"), ContainsSubstring("expects 3 value(s), got 2"));
 }

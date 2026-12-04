@@ -166,3 +166,14 @@ TEST_CASE("The denoiser leaves an even surface unchanged", "[image][denoise]") {
         REQUIRE_THAT(c.z, WithinAbs(0.4, 1e-9));
     }
 }
+
+TEST_CASE("The denoiser tames isolated bright dots on noisy pixels", "[image][denoise]") {
+    const int w = 16, h = 16;
+    Image image(w, h, Color{0.2, 0.2, 0.2});
+    image.at(8, 8) = {20, 20, 20};
+    PixelGrid<Guide> guides(w, h, Guide{true, {0.5, 0.5, 0.5}, {0, 1, 0}, {0, 0, 0}, 5.0});
+    PixelGrid<double> variance(w, h, 0.0001);
+    variance.at(8, 8) = 100;  // a dot that some lucky samples made very bright
+    denoise(image, guides, variance, 1.0, 3);
+    CHECK(image.at(8, 8).x < 1);
+}
