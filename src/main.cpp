@@ -190,6 +190,29 @@ struct Lamp {
     Vec3 direction{0, -1, 0};
     double cos_inner = 1, cos_outer = 1;  // full light inside the inner cone, none outside the outer one
     Vec3 shift{0, 0, 0};  // distance covered while the picture is taken (motion blur)
+    bool cut = false;     // dipped headlight: nothing is sent above a given slope...
+    double cut_low = 0, cut_high = 0;  // ...full light below `cut_low`, none above `cut_high` (sines)
+
+    // Share of the lamp's light sent in the direction `out` (unit vector): 1 in the beam, 0 outside.
+    double beam(const Vec3& out) const {
+        double share = 1;
+        if (spot) {
+            const double c = dot(out, direction);
+            if (c <= cos_outer) return 0;
+            if (c < cos_inner) {
+                const double s = (c - cos_outer) / (cos_inner - cos_outer);
+                share = s * s * (3 - 2 * s);
+            }
+        }
+        if (cut) {
+            if (out.y >= cut_high) return 0;
+            if (out.y > cut_low) {
+                const double s = (cut_high - out.y) / (cut_high - cut_low);
+                share *= s * s * (3 - 2 * s);
+            }
+        }
+        return share;
+    }
 };
 
 // Fog ([fog] section): light is dimmed along every ray, and the fog itself glows with the
@@ -290,7 +313,16 @@ Color sky_color(const World& world, const Vec3& dir, bool with_sun) {
     return c;
 }
 
-Color trace(const World& world, const Ray& r, const Path& path, Rng& rng);
+// What a camera ray first meets: guides the removal of the grain (see `denoise`).
+struct Guide {
+    bool surface = false;  // false: sky or a light, which are left untouched
+    Color albedo{0, 0, 0};
+    Vec3 normal{0, 0, 0};
+    Point3 position{0, 0, 0};
+    double depth = 0;
+};
+
+Color trace(const World& world, const Ray& r, const Path& path, Rng& rng, Guide* guide = nullptr);
 
 // Direction of the metal flake found at point p (one flake per small cube of space).
 Vec3 flake_normal(const Material& m, const Point3& p, const Vec3& n) {
@@ -343,15 +375,8 @@ Color shade_matte(const World& world, const Hit& hit, const Material& m, const V
         const Vec3 towards = to_lamp / distance;
         const double facing = dot(n, towards);
         if (facing <= 0) continue;
-        double share = 1 / std::max(distance * distance, lamp.radius * lamp.radius);
-        if (lamp.spot) {
-            const double c = dot(-towards, lamp.direction);
-            if (c <= lamp.cos_outer) continue;
-            if (c < lamp.cos_inner) {
-                const double s = (c - lamp.cos_outer) / (lamp.cos_inner - lamp.cos_outer);
-                share *= s * s * (3 - 2 * s);
-            }
-        }
+        double share = lamp.beam(-towards) / std::max(distance * distance, lamp.radius * lamp.radius);
+        if (share <= 0) continue;
         // Lamps too far or too weak to matter here are not tested for shadows.
         if (facing * share * brightest(lamp.power) * brightest(albedo) < 1e-4) continue;
         share *= world.fog.transmittance(origin, towards, distance);
@@ -371,7 +396,7 @@ Color shade_matte(const World& world, const Hit& hit, const Material& m, const V
 }
 
 // Color seen along the ray, without the fog; `distance` receives the distance to what was hit.
-Color trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, double& distance) {
+Color trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, double& distance, Guide* guide) {
     const Vec3 dir = unit_vector(r.direction);
     const bool sharp = path.bounces == 0;  // nothing matte between the camera and this ray
 
@@ -380,6 +405,8 @@ Color trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, 
     if (!hit) return sky_color(world, dir, sharp);
 
     const Material& m = *hit->material;
+    if (guide && m.type != Material::Type::Light)
+        *guide = {true, m.color_at(hit->local), hit->normal, hit->point, distance};
     const Vec3& n = hit->normal;
     const double cos_theta = std::clamp(dot(-dir, n), 0.0, 1.0);
     const Point3 above = hit->point + world.epsilon * n, below = hit->point - world.epsilon * n;
@@ -462,15 +489,8 @@ Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double distanc
         const double d = to_lamp.length();
         if (d < 1e-6) continue;
         const Vec3 towards = to_lamp / d;
-        double share = 1;
-        if (lamp.spot) {
-            const double c = dot(-towards, lamp.direction);
-            if (c <= lamp.cos_outer) continue;
-            if (c < lamp.cos_inner) {
-                const double s = (c - lamp.cos_outer) / (lamp.cos_inner - lamp.cos_outer);
-                share = s * s * (3 - 2 * s);
-            }
-        }
+        double share = lamp.beam(-towards);
+        if (share <= 0) continue;
         // light at p / pdf of p: the 1/d^2 of the lamp cancels against the sampling.
         share *= fog.density_at(p.y) * fog.phase(dot(-towards, dir)) * (a1 - a0) / away *
                  std::exp(-fog.optical_depth(r.origin, dir, t) - fog.optical_depth(p, towards, d));
@@ -488,9 +508,9 @@ Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double distanc
     return glow;
 }
 
-Color trace(const World& world, const Ray& r, const Path& path, Rng& rng) {
+Color trace(const World& world, const Ray& r, const Path& path, Rng& rng, Guide* guide) {
     double distance;
-    const Color seen = trace_clear(world, r, path, rng, distance);
+    const Color seen = trace_clear(world, r, path, rng, distance, guide);
     if (!world.fog.on) return seen;
     const Vec3 dir = unit_vector(r.direction);
     const double through = std::exp(-world.fog.optical_depth(r.origin, dir, distance));
@@ -570,6 +590,183 @@ void hdr_look(std::vector<Color>& image, int width, int height, double compress,
     }
 }
 
+// Removes the grain left by the random sampling, without blurring the picture: each pixel
+// is averaged with the neighbors that show the same surface (same color, same orientation,
+// same plane), and only as much as the pixel is noisy (`variance` of its samples).
+// Edge-avoiding wavelet filter, as in "SVGF". Sky and lights are left untouched.
+void denoise(std::vector<Color>& image, int width, int height, const std::vector<Guide>& guides,
+             std::vector<double> variance, double strength, int passes) {
+    const std::size_t count = image.size();
+    auto at = [&](int x, int y) { return static_cast<std::size_t>(y) * width + x; };
+
+    // Isolated dots far brighter than everything around them, on noisy pixels: brought back
+    // to the level of their neighbors first, so that they do not spread.
+    {
+        const std::vector<Color> before = image;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const std::size_t p = at(x, y);
+                if (!guides[p].surface) continue;
+                const double l = luminance(before[p]);
+                if (!(variance[p] > 0.09 * l * l)) continue;
+                double around = 0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int qx = x + dx, qy = y + dy;
+                        if ((dx == 0 && dy == 0) || qx < 0 || qy < 0 || qx >= width || qy >= height) continue;
+                        around = std::max(around, luminance(before[at(qx, qy)]));
+                    }
+                }
+                if (l > 2 * around && l > 0) {
+                    const double scale = 2 * around / l;
+                    image[p] *= scale;
+                    variance[p] *= scale * scale;
+                }
+            }
+        }
+    }
+    gaussian_blur(variance, width, height, 1.0);
+
+    const double kernel[3] = {3.0 / 8, 1.0 / 4, 1.0 / 16};
+    std::vector<Color> next(count);
+    std::vector<double> next_variance(count);
+    for (int pass = 0; pass < passes; ++pass) {
+        const int step = 1 << pass;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const std::size_t p = at(x, y);
+                const Guide& gp = guides[p];
+                if (!gp.surface) {
+                    next[p] = image[p];
+                    next_variance[p] = variance[p];
+                    continue;
+                }
+                const double lp = luminance(image[p]);
+                const double tolerance = strength * 4 * std::sqrt(std::max(variance[p], 0.0)) + 1e-6;
+                const double plane_tolerance = 0.01 * gp.depth + 0.005;
+                const double albedo_p = gp.albedo.length_squared();
+                Color sum{0, 0, 0};
+                double weights = 0, sum_variance = 0;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const int qx = x + dx * step, qy = y + dy * step;
+                        if (qx < 0 || qy < 0 || qx >= width || qy >= height) continue;
+                        const std::size_t q = at(qx, qy);
+                        const Guide& gq = guides[q];
+                        if (!gq.surface) continue;
+                        double w = kernel[std::abs(dx)] * kernel[std::abs(dy)];
+                        if (q != p) {
+                            const double facing = std::max(0.0, dot(gp.normal, gq.normal));
+                            const double off_plane = std::abs(dot(gp.normal, gq.position - gp.position));
+                            const double albedo_gap = (gp.albedo - gq.albedo).length_squared() /
+                                                      (0.1 * std::max(albedo_p, gq.albedo.length_squared()) + 1e-4);
+                            w *= std::pow(facing, 64) *
+                                 std::exp(-off_plane / plane_tolerance - albedo_gap -
+                                          std::abs(lp - luminance(image[q])) / tolerance);
+                        }
+                        sum += w * image[q];
+                        sum_variance += w * w * variance[q];
+                        weights += w;
+                    }
+                }
+                next[p] = sum / weights;
+                next_variance[p] = sum_variance / (weights * weights);
+            }
+        }
+        image.swap(next);
+        variance.swap(next_variance);
+    }
+}
+
+// Thin rays of light around the very bright points, as the blades of a lens diaphragm
+// produce (diffraction). `rays` lines cross each bright point; `size` is their length,
+// as a fraction of the image height; `angle` (radians) turns the whole star.
+std::vector<Color> glare_layer(const std::vector<Color>& image, int width, int height, int rays, double size,
+                               double angle) {
+    std::vector<Color> layer(image.size());
+    const double reach = std::max(1.0, size * height / 3);  // the rays fade by e^-1 every `reach` pixels
+    const int radius = static_cast<int>(std::ceil(4 * reach));
+    double total = 0;
+    for (int k = -radius; k <= radius; ++k) total += std::exp(-std::abs(k) / reach);
+    auto excess = [](double c) { return std::clamp(c - 1.0, 0.0, 20.0); };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const Color& c = image[static_cast<std::size_t>(y) * width + x];
+            const Color bright{excess(c.x), excess(c.y), excess(c.z)};
+            if (brightest(bright) <= 0) continue;
+            for (int r = 0; r < rays; ++r) {
+                const double a = angle + kPi * r / rays, dx = std::cos(a), dy = std::sin(a);
+                for (int k = -radius; k <= radius; ++k) {
+                    const int qx = static_cast<int>(std::lround(x + k * dx));
+                    const int qy = static_cast<int>(std::lround(y + k * dy));
+                    if (qx < 0 || qy < 0 || qx >= width || qy >= height) continue;
+                    layer[static_cast<std::size_t>(qy) * width + qx] +=
+                        (std::exp(-std::abs(k) / reach) / (total * rays)) * bright;
+                }
+            }
+        }
+    }
+    return layer;
+}
+
+// Colored fringes towards the corners (the lens does not bend every color alike): the
+// red image is slightly larger than the green one, the blue one slightly smaller.
+// `amount` is the difference of size (0.002 = 0.2 %).
+void chromatic_aberration(std::vector<Color>& image, int width, int height, double amount) {
+    const std::vector<Color> before = image;
+    const double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
+    auto sample = [&](double x, double y) {  // bilinear
+        x = std::clamp(x, 0.0, width - 1.0);
+        y = std::clamp(y, 0.0, height - 1.0);
+        const int x0 = std::min(static_cast<int>(x), width - 2), y0 = std::min(static_cast<int>(y), height - 2);
+        const double fx = x - x0, fy = y - y0;
+        auto px = [&](int i, int j) -> const Color& { return before[static_cast<std::size_t>(j) * width + i]; };
+        return (1 - fy) * ((1 - fx) * px(x0, y0) + fx * px(x0 + 1, y0)) +
+               fy * ((1 - fx) * px(x0, y0 + 1) + fx * px(x0 + 1, y0 + 1));
+    };
+    if (width < 2 || height < 2) return;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const double dx = x - cx, dy = y - cy;
+            Color& c = image[static_cast<std::size_t>(y) * width + x];
+            c.x = sample(cx + dx / (1 + amount), cy + dy / (1 + amount)).x;
+            c.z = sample(cx + dx * (1 + amount), cy + dy * (1 + amount)).z;
+        }
+    }
+}
+
+// Corners darker than the center, as with a real lens. `amount`: 0 = none, 1 = black corners.
+void vignette(std::vector<Color>& image, int width, int height, double amount) {
+    const double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0, corner = cx * cx + cy * cy;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const double r2 = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / corner;
+            image[static_cast<std::size_t>(y) * width + x] *= 1 - amount * r2 * r2;  // gentle, then quick in the corners
+        }
+    }
+}
+
+// Film grain: fine, even noise added to the finished picture (values 0..1), a little
+// stronger in the mid-tones. Always the same for a given image size.
+void film_grain(std::vector<Color>& image, int width, int height, double amount) {
+    std::vector<double> grain(image.size());
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            grain[static_cast<std::size_t>(y) * width + x] =
+                expr::lattice_hash(x, y, 7919) * (2.0 / 4294967295.0) - 1.0;
+    gaussian_blur(grain, width, height, 1.0);  // grains slightly larger than a pixel
+    // Added to the values as the screen shows them (after gamma), so that the grain is
+    // as visible in the shadows as in the lights, not stronger.
+    auto shown = [](double c) { return std::pow(std::clamp(c, 0.0, 1.0), 1.0 / 2.2); };
+    auto light = [](double c) { return std::pow(std::clamp(c, 0.0, 1.0), 2.2); };
+    for (std::size_t i = 0; i < image.size(); ++i) {
+        Color& c = image[i];
+        const double l = shown(luminance(c));
+        const double g = amount * 3.5 * grain[i] * (0.5 + 2.0 * l * (1 - l));
+        c = {light(shown(c.x) + g), light(shown(c.y) + g), light(shown(c.z) + g)};
+    }
+}
+
 // Film-like response: keeps the detail of very bright areas instead of clipping them.
 double filmic(double c) {
     c = std::max(0.0, c);
@@ -602,6 +799,15 @@ std::vector<Lamp> load_lamps(const Config& config) {
                 lamp.cos_inner = std::cos(std::max(0.0, cone - soft) * kPi / 180.0);
                 lamp.cos_outer = std::cos(std::min(179.9, cone + soft) * kPi / 180.0);
                 if (lamp.cos_inner <= lamp.cos_outer) lamp.cos_inner = lamp.cos_outer + 1e-6;
+            }
+            if (s->has("cut_above")) {
+                // "cut_above = degrees": slope above which the lamp sends nothing (negative =
+                // below the horizontal), blurred over "cut_softness" degrees on each side.
+                const double top = s->number("cut_above"), soft = std::max(0.01, s->number("cut_softness", 0.5));
+                if (!(top > -89 && top < 89)) throw ConfigError(s->where_of("cut_above") + " 'cut_above' must be between -89 and 89 degrees");
+                lamp.cut = true;
+                lamp.cut_low = std::sin((top - soft) * kPi / 180.0);
+                lamp.cut_high = std::sin((top + soft) * kPi / 180.0);
             }
             if (const auto motion = motion_of(config, *s)) {
                 if (motion->spin != 0)
@@ -670,6 +876,25 @@ int render(int argc, char* argv[]) {
     const double hdr_detail = render_cfg.number("hdr_detail", 0.3);
     const double hdr_size = render_cfg.number("hdr_size", 0.05);
     const double saturation = render_cfg.number("saturation", 1.0);
+    const double glare = render_cfg.number("glare", 0.0);
+    const double glare_size = render_cfg.number("glare_size", 0.08);
+    const int glare_rays = render_cfg.integer("glare_rays", 3);
+    const double glare_angle = render_cfg.number("glare_angle", 15.0) * kPi / 180.0;
+    const double aberration = render_cfg.number("chromatic_aberration", 0.0);
+    const double vignette_amount = render_cfg.number("vignette", 0.0);
+    const double grain = render_cfg.number("grain", 0.0);
+    if (glare < 0 || glare_size <= 0 || glare_rays < 1 || glare_rays > 8)
+        throw ConfigError(render_cfg.where_of("glare") + " 'glare' needs a positive size and 1 to 8 rays");
+    if (aberration < 0 || aberration > 0.05)
+        throw ConfigError(render_cfg.where_of("chromatic_aberration") + " 'chromatic_aberration' must be between 0 and 0.05");
+    if (vignette_amount < 0 || vignette_amount > 1)
+        throw ConfigError(render_cfg.where_of("vignette") + " 'vignette' must be between 0 and 1");
+    if (grain < 0) throw ConfigError(render_cfg.where_of("grain") + " 'grain' cannot be negative");
+    const double denoise_strength = render_cfg.number("denoise", 0.0);
+    const int denoise_passes = render_cfg.integer("denoise_passes", 5);
+    if (denoise_strength < 0) throw ConfigError(render_cfg.where_of("denoise") + " 'denoise' cannot be negative");
+    if (denoise_passes < 1 || denoise_passes > 8)
+        throw ConfigError(render_cfg.where_of("denoise_passes") + " 'denoise_passes' must be between 1 and 8");
     if (hdr < 0 || hdr > 1) throw ConfigError(render_cfg.where_of("hdr") + " 'hdr' must be between 0 and 1");
     if (hdr_size <= 0) throw ConfigError(render_cfg.where_of("hdr_size") + " 'hdr_size' must be positive");
 
@@ -762,6 +987,9 @@ int render(int argc, char* argv[]) {
     const int grid = static_cast<int>(std::sqrt(static_cast<double>(samples_per_pixel)));
 
     std::vector<Color> image(static_cast<std::size_t>(width) * height);
+    // For the removal of the grain: what each pixel shows, and how noisy it is.
+    std::vector<Guide> guides(denoise_strength > 0 ? image.size() : 0);
+    std::vector<double> variance(guides.size());
     std::atomic<int> next_row{0}, rows_done{0};
     std::mutex progress_mutex;
     auto worker = [&] {
@@ -769,6 +997,9 @@ int render(int argc, char* argv[]) {
             Rng rng{static_cast<Rng::result_type>(1000 + j)};
             for (int i = 0; i < width; ++i) {
                 Color sum{0, 0, 0};
+                Guide seen;          // sums over the samples that met a surface
+                int on_surface = 0;
+                double sum_l = 0, sum_l2 = 0;
                 for (int s = 0; s < samples_per_pixel; ++s) {
                     double du = random_double(rng), dv = random_double(rng);
                     if (s < grid * grid) {
@@ -784,10 +1015,32 @@ int render(int argc, char* argv[]) {
                     }
                     // Each sample is taken at its own moment of the exposure, spread evenly.
                     const double time = (s * 7919LL % samples_per_pixel + random_double(rng)) / samples_per_pixel - 0.5;
-                    const Color c = trace(world, Ray{origin, target - origin, time}, Path{}, rng);
-                    if (std::isfinite(c.x + c.y + c.z)) sum += c;
+                    Guide guide;
+                    const Color c = trace(world, Ray{origin, target - origin, time}, Path{}, rng,
+                                          guides.empty() ? nullptr : &guide);
+                    if (!std::isfinite(c.x + c.y + c.z)) continue;
+                    sum += c;
+                    if (guides.empty()) continue;
+                    const double l = luminance(c);
+                    sum_l += l;
+                    sum_l2 += l * l;
+                    if (guide.surface) {
+                        ++on_surface;
+                        seen.albedo += guide.albedo;
+                        seen.normal += guide.normal;
+                        seen.position += guide.position;
+                        seen.depth += guide.depth;
+                    }
                 }
-                image[static_cast<std::size_t>(j) * width + i] = sum / samples_per_pixel;
+                const std::size_t pixel = static_cast<std::size_t>(j) * width + i;
+                image[pixel] = sum / samples_per_pixel;
+                if (!guides.empty()) {
+                    const double n = samples_per_pixel, mean = sum_l / n;
+                    variance[pixel] = std::max(0.0, sum_l2 / n - mean * mean) / n;
+                    if (2 * on_surface > samples_per_pixel && seen.normal.length_squared() > 1e-12)
+                        guides[pixel] = {true, seen.albedo / on_surface, unit_vector(seen.normal),
+                                         seen.position / on_surface, seen.depth / on_surface};
+                }
             }
             const int done = rows_done.fetch_add(1) + 1;
             if (done * 20 / height != (done - 1) * 20 / height) {
@@ -801,12 +1054,22 @@ int render(int argc, char* argv[]) {
     for (auto& t : threads) t.join();
 
     // From light to picture: exposure, lens glow, film response.
+    if (denoise_strength > 0) denoise(image, width, height, guides, std::move(variance), denoise_strength, denoise_passes);
     for (Color& c : image) c *= exposure;
-    if (bloom > 0) add_bloom(image, width, height, bloom, bloom_size);
+    {
+        std::vector<Color> rays;  // measured before the glow is added, so that it does not grow rays too
+        if (glare > 0) rays = glare_layer(image, width, height, glare_rays, glare_size, glare_angle);
+        if (bloom > 0) add_bloom(image, width, height, bloom, bloom_size);
+        for (std::size_t i = 0; i < rays.size(); ++i) image[i] += glare * rays[i];
+    }
     if (hdr > 0 || saturation != 1.0) hdr_look(image, width, height, hdr, hdr > 0 ? hdr_detail : 0.0, hdr_size, saturation);
+    // Defects of the lens and of the film.
+    if (aberration > 0) chromatic_aberration(image, width, height, aberration);
+    if (vignette_amount > 0) vignette(image, width, height, vignette_amount);
     if (tone == "film") {
         for (Color& c : image) c = {filmic(c.x), filmic(c.y), filmic(c.z)};
     }
+    if (grain > 0) film_grain(image, width, height, grain);
 
     // Binary PPM (P6).
     std::ofstream out(output, std::ios::binary);

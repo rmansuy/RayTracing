@@ -51,7 +51,7 @@ Pour connaître la valeur d'une formule écrite avec les noms de la scène :
 
 | Fichier                                          | Contenu                                                                 |
 |--------------------------------------------------|-------------------------------------------------------------------------|
-| [`data/scene.txt`](data/scene.txt)               | nuit après le coucher du soleil : lampadaires, route mouillée, flou de vitesse, effet HDR |
+| [`data/scene.txt`](data/scene.txt)               | nuit brumeuse après le coucher du soleil : pilote, lampadaires, route mouillée, flou de vitesse, effet HDR |
 | [`data/scene_jour.txt`](data/scene_jour.txt)     | la même voiture de jour, sous un ciel photographié                      |
 | `data/sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | photo du ciel (Poly Haven, licence CC0)                           |
 
@@ -64,10 +64,11 @@ Pour connaître la valeur d'une formule écrite avec les noms de la scène :
 - **Géométrie** : plans, boîtes, ellipsoïdes, tores, cylindres et surfaces paramétriques (x, y, z formules de u, v), convertis en triangles. Un BVH (découpe SAH) accélère la recherche des intersections, ce qui permet d'afficher plus d'un million de triangles.
 - **Matériaux** : mat, métal, verre épais, vitre fine, peinture vernie (avec paillettes métallisées), lumière. Chaque matériau peut avoir une texture et un relief (*bump*) donnés par formule.
 - **Zones** (*regions*) : une formule change le matériau d'une partie d'un objet ou y perce un trou (vitres, prises d'air, lignes de la route, flaques).
-- **Lumière** : soleil ou lune avec ombres douces, ciel par formules ou par photo HDR équirectangulaire, lampes et projecteurs (phares, lampadaires), rebonds de lumière entre surfaces.
+- **Lumière** : soleil ou lune avec ombres douces, ciel par formules ou par photo HDR équirectangulaire, lampes et projecteurs (phares avec coupure nette du faisceau, lampadaires), rebonds de lumière entre surfaces.
 - **Brouillard** : la lumière est atténuée le long des rayons, avec une densité qui peut diminuer en altitude, et le brouillard s'éclaire des lampes (halos, cônes de lumière), de la lune et du ciel.
 - **Caméra** : profondeur de champ, et flou de mouvement : les objets peuvent glisser (`shift`) ou tourner (`spin`) pendant la pose.
-- **Image** : exposition, halo autour des lumières (*bloom*), effet « photo HDR » (contraste local, saturation), courbe de réponse type film.
+- **Image** : débruitage qui préserve les contours, exposition, halo autour des lumières (*bloom*), étoiles de diffraction, effet « photo HDR » (contraste local, saturation), courbe de réponse type film.
+- **Défauts d'objectif** : vignettage, aberration chromatique et grain de pellicule, tous réglables.
 - **Rendu** : parallèle sur tous les cœurs, et identique d'une exécution à l'autre (graine aléatoire fixe par ligne).
 
 ## Le format de scène

@@ -74,10 +74,19 @@ exposure = 0.8          # luminosité générale de la photo
 tone = film             # film = rendu d'un appareil photo, plain = valeurs brutes
 bloom = 0.6             # halo autour des lumières et reflets très brillants (0 = aucun)
 bloom_size = 0.010      # largeur du halo (fraction de la hauteur de l'image)
+denoise = 1.0           # efface le grain sans flouter les contours (0 = aucun ; plus grand = plus lisse)
 hdr = 0.45              # effet "photo HDR" : rapproche les zones sombres et claires (0 = aucun, 1 = tout au même niveau)
 hdr_detail = 0.25       # renforce les petits détails (grain de la route, reliefs)
 hdr_size = 0.04         # taille des zones comparées (fraction de la hauteur de l'image)
 saturation = 1.15       # vivacité des couleurs (1 = inchangée)
+# --- défauts d'un vrai appareil photo (tous facultatifs)
+glare = 0.25            # étoiles de diffraction autour des lumières très vives (0 = aucune)
+glare_size = 0.07       # longueur des branches (fraction de la hauteur de l'image)
+glare_rays = 3          # nombre de traits qui se croisent (3 = étoile à 6 branches)
+glare_angle = 15        # rotation de l'étoile, en degrés
+chromatic_aberration = 0.0015   # franges colorées vers les coins (écart de taille entre rouge et bleu)
+vignette = 0.35         # coins plus sombres (0 = aucun, 1 = coins noirs)
+grain = 0.02            # grain de pellicule, fin et régulier
 
 [camera]
 look_from = 8.5 0.9 3.2     # position de l'œil : bas, presque dans l'axe de la piste
@@ -157,11 +166,14 @@ flake_size = 0.0007
 flake_spread = 0.30
 flake_power = 50
 flake_color = 0.95 0.22 0.14
-bump = 0.00003 * noise(x * 160, y * 160, z * 160)   # légère "peau d'orange" du vernis
+let drops = smoothstep(0.22, 0.40, noise(x * 120, y * 120, z * 120))      # gouttes de pluie perlées
+bump = 0.00003 * noise(x * 160, y * 160, z * 160) + 0.0012 * drops   # "peau d'orange" du vernis + gouttes
 
-[material glass]        # vitres teintées
+[material glass]        # vitres teintées, constellées de gouttes
 type = thin_glass
 color = 0.60 0.66 0.66
+bump = 0.0010 * smoothstep(0.20, 0.38, noise(x * 95, y * 95, z * 95))
+bump_step = 0.0004
 
 [material lamp_glass]   # verre des phares
 type = thin_glass
@@ -213,6 +225,26 @@ color = 0.006 0.006 0.006
 type = metal
 color = 0.42 0.42 0.44
 fuzz = 0.30
+
+[material hot_disc]     # piste du disque rougie par les freinages
+type = light
+color = 0.06 0.008 0.0015
+
+[material plate]        # plaque d'immatriculation : fond blanc, caractères noirs (factices)
+type = paint
+color = 0.78 0.78 0.74
+shine = 0.04
+fresnel = 0.8
+let cell = floor((z + 0.17) / 0.046)                    # 7 caractères
+let inside = abs(mod(z + 0.17, 0.046) - 0.023) < 0.015 and abs(y - 0.300) < 0.028 and z > -0.17 and z < 0.152
+let glyph = noise(z * 85 + cell * 13.7, y * 60, cell * 5.3) > -0.18
+texture = if(inside and glyph, 0.04, 1)
+
+[material plate_band]   # bande bleue au bord de la plaque
+type = paint
+color = 0.02 0.07 0.38
+shine = 0.04
+fresnel = 0.8
 
 [material caliper]      # étriers jaunes
 type = paint
@@ -275,6 +307,43 @@ color = 0.75 0.75 0.72
 type = light
 color = 2.2 1.5 0.5
 
+[material race_suit]    # combinaison du pilote, bleu nuit
+type = diffuse
+color = 0.035 0.05 0.12
+texture = 0.9 + 0.2 * noise(x * 40, y * 40, z * 40)
+specular = 0.05
+specular_power = 12
+
+[material harness]      # sangles rouges du harnais
+type = diffuse
+color = 0.40 0.02 0.02
+texture = 0.85 + 0.3 * noise(x * 400, y * 60, z * 400)
+
+[material glove]        # gants en cuir noir
+type = paint
+color = 0.02 0.02 0.022
+shine = 0.04
+fresnel = 0.8
+fuzz = 0.2
+
+[material helmet]       # casque blanc verni
+type = paint
+color = 0.72 0.72 0.70
+shine = 0.06
+fresnel = 1.0
+
+[material helmet_stripe]
+type = paint
+color = 0.45 0.01 0.01
+shine = 0.06
+fresnel = 1.0
+
+[material visor]        # visière fumée : presque noire, très réfléchissante
+type = paint
+color = 0.01 0.01 0.012
+shine = 0.10
+fresnel = 1.0
+
 [material interior]
 type = diffuse
 color = 0.05 0.05 0.055
@@ -296,7 +365,7 @@ let damp = smoothstep(-0.3, 0.3, fbm(x * 0.22 + 3, 7.7, z * 0.45))   # plus somb
 texture = (1 + 0.35 * grain + 0.22 * stains) * (1.15 - 0.45 * damp)
 shine = 0.04            # film d'eau : reflets des lampadaires et des phares
 fresnel = 1.0
-fuzz = 0.025            # reflets brouillés par le grain
+fuzz = 0.05             # reflets brouillés par le grain : les lumières s'étirent vers la caméra
 bump = 0.00015 * fbm(x * 55, 0.7, z * 55)   # gravillons
 bump_step = 0.0005
 
@@ -325,6 +394,19 @@ color = 0.018 0.018 0.02
 shine = 0.06
 fresnel = 1.0
 fuzz = 0.03
+
+[material gravel]       # accotement : gravier clair et mat
+type = diffuse
+color = 0.17 0.16 0.145
+texture = 0.75 + 0.5 * fbm(x * 30, 2.4, z * 30) + 0.2 * fbm(x * 1.5, 8.8, z * 1.5)
+bump = 0.002 * noise(x * 60, 0.2, z * 60)
+bump_step = 0.002
+
+[material galvanized]   # acier galvanisé des glissières, terni et rayé
+type = metal
+color = 0.42 0.44 0.46
+fuzz = 0.35
+texture = 0.8 + 0.25 * fbm(x * 0.7, y * 30, z * 3)
 
 [material road_paint]   # lignes blanches un peu usées
 type = diffuse
@@ -673,7 +755,7 @@ value = rand(k, 6) < 0.2
 
 [function street_lamp_x]        # position du lampadaire k le long de la piste
 args = k
-value = (k - (lamp_count - 1) / 2) * lamp_spacing
+value = (k - (lamp_count - 1) / 2) * lamp_spacing + 1.6 * (rand(k, 31) - 0.5)     # pas tout à fait réguliers
 
 # --- rétroviseurs
 
@@ -717,7 +799,7 @@ spin = -travel/wheel_radius*180/pi
 y = 0
 half_size = 3000
 material = asphalt
-regions = road_lines verge tar_seams puddles wheel_tracks
+regions = road_lines verge shoulder tar_seams puddles wheel_tracks
 motion = travel
 
 [region road_lines]             # ligne continue d'un côté, discontinue de l'autre (3 m tous les 9 m)
@@ -728,12 +810,16 @@ material = road_paint
 when = abs(z + 0.3) > 8
 material = grass
 
+[region shoulder]               # accotement de gravier entre l'enrobé et l'herbe
+when = abs(z + 0.3) > 7.25 + 0.12 * noise(x * 0.8, 3.7, 1.5)
+material = gravel
+
 [region tar_seams]              # fissures rebouchées au goudron : fins traits noirs sinueux
 when = abs(noise(x * 0.11, 1.7, z * 0.55)) < 0.010 or abs(noise(x * 0.5 + 9, 4.1, z * 0.09)) < 0.006
 material = tar
 
 [region puddles]                # flaques dans les creux de la piste
-when = fbm(x * 0.22 + 3, 7.7, z * 0.45) + 0.25 * noise(x * 1.3, 2.9, z * 1.3) > 0.30
+when = fbm(x * 0.22 + 3, 7.7, z * 0.45) + 0.25 * noise(x * 1.3, 2.9, z * 1.3) + 0.07 * fbm(x * 7, 5.5, z * 7) > 0.30   # bords déchiquetés
 material = puddle
 
 [region wheel_tracks]           # deux bandes polies par le passage des roues
@@ -799,6 +885,8 @@ motion = travel
 #    position = x y z   color   intensity (lumière reçue à 1 m)
 #    radius   : taille de la boule (grand = ombres plus floues)
 #    direction, cone (demi-angle en degrés), cone_softness : projecteur
+#    cut_above (degrés), cut_softness : rien n'est envoyé au-dessus de cette
+#      pente (coupure des feux de croisement ; négatif = sous l'horizontale)
 #    repeat et mirror = yes comme pour les objets
 #  Ces lumières éclairent la scène ; ce que l'on voit briller (verre des
 #  phares, lampes) est un matériau "light" posé au même endroit.
@@ -806,12 +894,14 @@ motion = travel
 
 [light headlight]               # faisceaux des phares
 position = lamp_x(0.80) body_surface_y(lamp_x(0.80),lamp_axis(0.80))-0.035 lamp_axis(0.80)
-direction = 1 -0.07 0.05
+direction = 1 -0.05 0.05
 color = 1.0 0.95 0.85
-intensity = 120
+intensity = 150
 radius = 0.015
-cone = 24
-cone_softness = 10
+cone = 34                       # faisceau large...
+cone_softness = 12
+cut_above = -0.8                # ...mais coupé net juste sous l'horizontale (feux de croisement)
+cut_softness = 0.6
 mirror = yes
 
 [light taillight]               # lueur rouge des feux arrière
@@ -821,6 +911,12 @@ intensity = 0.35
 radius = 0.06
 mirror = yes
 
+[light dashboard_glow]          # lueur bleutée des instruments, qui éclaire le pilote par-dessous
+position = 0.30 0.88 -0.36
+color = 0.55 0.75 1.0
+intensity = 0.35
+radius = 0.06
+
 # Lampadaires : une rangée de chaque côté, décalées d'un demi-intervalle
 # (la voiture est ainsi éclairée de biais, pas à plat).
 
@@ -829,7 +925,7 @@ repeat = k lamp_count
 position = street_lamp_x(k) pole_height-0.3 -pole_z+arm_length-0.2
 direction = 0 -1 0
 color = 1.0 0.78 0.52
-intensity = 110
+intensity = 110*(0.75+0.5*rand(k,32))    # ampoules plus ou moins usées
 radius = 0.2
 cone = 58
 cone_softness = 18
@@ -840,7 +936,7 @@ repeat = k lamp_count
 position = street_lamp_x(k)+lamp_spacing/2 pole_height-0.3 pole_z-arm_length+0.2
 direction = 0 -1 0
 color = 1.0 0.78 0.52
-intensity = 110
+intensity = 110*(0.75+0.5*rand(k,32))    # ampoules plus ou moins usées
 radius = 0.2
 cone = 58
 cone_softness = 18
@@ -886,12 +982,32 @@ material = street_light
 
 [cylinder marker_post]
 repeat = k marker_count
-from = (k-marker_count/2)*11+4 0 8.3
-to = (k-marker_count/2)*11+4 0.95 8.3
+from = (k-marker_count/2)*11-1.5 0 8.3
+to = (k-marker_count/2)*11-1.5 0.95 8.3
 radius = 0.05
 segments = 10
 material = marker
 regions = marker_band
+mirror = yes
+motion = travel
+
+[surface guardrail]             # glissière de sécurité : tôle ondulée en W, de chaque côté
+u = -1 1 2
+v = 0 1 13
+x = 400 * u
+y = 0.47 + 0.30 * v
+z = 8.9 - 0.035 * cos(4 * pi * v)
+material = galvanized
+mirror = yes
+motion = travel
+
+[cylinder guardrail_post]       # un poteau tous les 4 m
+repeat = k 160
+from = (k-80)*4+1 0 8.97
+to = (k-80)*4+1 0.70 8.97
+radius = 0.045
+segments = 8
+material = galvanized
 mirror = yes
 motion = travel
 
@@ -1256,8 +1372,12 @@ from = 0 0 0.020
 to = 0 0 0.046
 radius = 0.180
 material = brake
-regions = disc_hat
+regions = disc_hat disc_glow
 copies = wheels
+
+[region disc_glow]              # anneau de friction porté au rouge
+when = hypot(x, y) > 0.115 and hypot(x, y) < 0.168
+material = hot_disc
 
 [region disc_hat]               # bol central du disque
 when = hypot(x, y) < 0.085
@@ -1276,6 +1396,16 @@ y = r * sin(angle)
 z = 0.036 + 0.034 * ends * q * sin(v)
 material = caliper
 copies = wheels
+
+[box license_plate]             # plaque avant, devant la bouche centrale
+min = 2.285 0.258 -0.21
+max = 2.306 0.342 0.21
+material = plate
+regions = plate_edge
+
+[region plate_edge]             # bande bleue, à gauche vue de face
+when = z > 0.168
+material = plate_band
 
 # --- Passages de roue : un fond noir en cuvette derrière chaque roue,
 #     recoupé juste avant de traverser la carrosserie.
@@ -1392,6 +1522,134 @@ to = 0.36 0.80 -0.20
 radius = 0.012
 segments = 8
 material = interior
+
+# =====================================================================
+#  Pilote : assis à gauche, mains sur le volant à 9 h 15.
+#  Décrit autour de son axe (z = 0) puis placé en z = -0.36 ; les bras
+#  et les jambes sont décrits côté z > 0 et copiés en miroir.
+# =====================================================================
+
+[copies driver_seat]            # place du pilote
+0 0 -0.36
+
+[copies driver_limbs]           # un membre de chaque côté
+0 0 -0.36
+0 0 -0.36 0 mirror
+
+[surface driver_torso]          # buste penché en arrière, comme dans un siège baquet
+u = 0 1 18                      # des hanches aux épaules
+v = 0 2*pi 28
+wrap_v = yes
+let r = sqrt(max(1 - pow(abs(2 * u - 1), 5), 0))      # bouts arrondis
+x = mix(-0.33, -0.50, u) + mix(0.12, 0.10, u) * r * cos(v)
+y = mix(0.62, 0.99, u)
+z = mix(0.15, 0.20, u) * r * sin(v)
+material = race_suit
+regions = harness_buckle harness_straps
+copies = driver_seat
+
+[region harness_straps]         # harnais : deux sangles d'épaules et la ceinture ventrale, sur le devant
+let front = x > -0.33 - 0.46 * (y - 0.62)
+let shoulder_strap = abs(abs(z) - (0.035 + 0.16 * (y - 0.66))) < 0.024 and y > 0.70
+let lap_belt = abs(y - 0.675) < 0.022
+when = front and (shoulder_strap or lap_belt)
+material = harness
+
+[region harness_buckle]         # boucle centrale
+when = x > -0.30 and abs(z) < 0.035 and abs(y - 0.675) < 0.035
+material = chrome
+
+[ellipsoid driver_shoulder]     # arrondi des épaules
+center = -0.49 0.945 0.165
+radii = 0.075 0.060 0.075
+material = race_suit
+copies = driver_limbs
+
+[ellipsoid driver_chin_bar]     # mentonnière du casque intégral
+center = -0.405 0.972 0
+radii = 0.088 0.055 0.108
+material = helmet
+copies = driver_seat
+
+[ellipsoid driver_helmet_back]  # arrière du casque, allongé vers la nuque
+center = -0.50 1.00 0
+radii = 0.115 0.105 0.115
+material = helmet
+copies = driver_seat
+
+[ellipsoid headrest]            # appuie-tête des deux sièges
+center = -0.68 1.04 0.36
+radii = 0.045 0.085 0.12
+material = leather
+mirror = yes
+
+[cylinder driver_neck]
+from = -0.50 0.95 0
+to = -0.47 1.05 0
+radius = 0.055
+material = race_suit
+copies = driver_seat
+
+[ellipsoid driver_helmet]
+center = -0.46 1.03 0
+radii = 0.140 0.128 0.122
+material = helmet
+regions = helmet_visor helmet_stripe
+copies = driver_seat
+
+[region helmet_visor]           # visière fumée : ouverture arrondie sur l'avant
+when = x > -0.44 and y > 0.998 + 1.2 * sq(z) and y < 1.078 - 0.8 * sq(z)
+material = visor
+
+[region helmet_stripe]          # bande rouge sur le dessus
+when = abs(z) < 0.025 and y > 1.06
+material = helmet_stripe
+
+[cylinder driver_upper_arm]     # de l'épaule au coude
+from = -0.49 0.94 0.18
+to = -0.10 0.78 0.24
+radius = 0.046
+material = race_suit
+copies = driver_limbs
+
+[cylinder driver_forearm]       # du coude à la main
+from = -0.10 0.78 0.24
+to = 0.32 0.80 0.17
+radius = 0.040
+material = race_suit
+copies = driver_limbs
+
+[ellipsoid driver_elbow]        # arrondit l'articulation
+center = -0.10 0.78 0.24
+radii = 0.046 0.046 0.046
+material = race_suit
+copies = driver_limbs
+
+[ellipsoid driver_hand]         # gant serré sur la jante du volant
+center = 0.35 0.81 0.17
+radii = 0.050 0.045 0.040
+material = glove
+copies = driver_limbs
+
+[cylinder driver_thigh]         # de la hanche au genou
+from = -0.30 0.62 0.10
+to = 0.14 0.70 0.11
+radius = 0.075
+material = race_suit
+copies = driver_limbs
+
+[ellipsoid driver_knee]
+center = 0.14 0.70 0.11
+radii = 0.072 0.072 0.072
+material = race_suit
+copies = driver_limbs
+
+[cylinder driver_shin]          # du genou aux pédales, sous la planche de bord
+from = 0.14 0.70 0.11
+to = 0.52 0.42 0.12
+radius = 0.055
+material = race_suit
+copies = driver_limbs
 
 [box inside_mirror]             # rétroviseur intérieur
 min = 0.14 1.070 -0.09
