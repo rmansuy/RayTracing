@@ -65,9 +65,9 @@ int run(int argc, char* argv[]) {
 
     RenderResult result = render_image(world, camera, width, height, samples_per_pixel,
                                        develop_settings.denoise > 0, thread_count, std::clog);
-    develop(result.image, width, height, result.guides, std::move(result.variance), develop_settings);
+    develop(result.image, result.guides, std::move(result.variance), develop_settings);
 
-    if (!write_ppm(output, result.image, width, height)) {
+    if (!write_ppm(output, result.image)) {
         std::cerr << "\rCannot open " << output << " for writing\n";
         return 1;
     }

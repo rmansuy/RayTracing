@@ -1,23 +1,44 @@
 CXX      := clang++
-CXXFLAGS ?= -std=c++20 -Wall -Wextra -Wpedantic -Isrc
+CXXFLAGS ?=
+WARNINGS := -std=c++20 -Wall -Wextra -Wpedantic -Isrc
 BUILD    := build
 TARGET   := $(BUILD)/raytracing
-SRCS     := $(wildcard src/*.cpp)
-HDRS     := $(wildcard src/*/*.h)
+DEBUG_TARGET := $(BUILD)/raytracing-debug
+
+# Every module of the engine is compiled on its own; only the modules whose sources
+# (or included headers) changed are compiled again (-MMD writes the dependencies).
+ENGINE_SRCS := $(wildcard src/*/*.cpp)
+engine_objects = $(patsubst src/%.cpp,$(1)/%.o,$(ENGINE_SRCS))
+
+RELEASE_DIR := $(BUILD)/release
+DEBUG_DIR   := $(BUILD)/debug
+RELEASE_OBJS := $(call engine_objects,$(RELEASE_DIR)) $(RELEASE_DIR)/main.o
+DEBUG_OBJS   := $(call engine_objects,$(DEBUG_DIR)) $(DEBUG_DIR)/main.o
+RELEASE_FLAGS := $(WARNINGS) -O2 $(CXXFLAGS)
+DEBUG_FLAGS   := $(WARNINGS) -g -O0 -fsanitize=address,undefined $(CXXFLAGS)
 
 .PHONY: all release debug run clean test test-asan
 
 all: release
 
-release: CXXFLAGS += -O2
 release: $(TARGET)
 
-debug: CXXFLAGS += -g -O0 -fsanitize=address,undefined
-debug: $(TARGET)
+# With the memory and undefined-behaviour checks (slow): build/raytracing-debug.
+debug: $(DEBUG_TARGET)
 
-$(TARGET): $(SRCS) $(HDRS)
-	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) $(SRCS) -o $@
+$(TARGET): $(RELEASE_OBJS)
+	$(CXX) $(RELEASE_FLAGS) $^ -o $@
+
+$(DEBUG_TARGET): $(DEBUG_OBJS)
+	$(CXX) $(DEBUG_FLAGS) $^ -o $@
+
+$(RELEASE_DIR)/%.o: src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(RELEASE_FLAGS) -MMD -MP -c $< -o $@
+
+$(DEBUG_DIR)/%.o: src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEBUG_FLAGS) -MMD -MP -c $< -o $@
 
 run: release
 	./$(TARGET) data/scene.txt render.ppm
@@ -26,12 +47,13 @@ clean:
 	rm -rf $(BUILD) render.ppm render.png
 
 # --- Unit tests (Catch2, vendored in tests/third_party/catch2)
+# The tests are linked with the engine modules (all of them but main).
 TEST_DIR   ?= $(BUILD)/tests
 TEST_EXTRA ?=
 CATCH_DIR  := tests/third_party/catch2
 TEST_SRCS  := $(wildcard tests/*.cpp)
-TEST_OBJS  := $(patsubst tests/%.cpp,$(TEST_DIR)/%.o,$(TEST_SRCS))
-TEST_FLAGS := -std=c++20 -Wall -Wextra -Wpedantic -O1 -g -Isrc -I$(CATCH_DIR)
+TEST_OBJS  := $(patsubst tests/%.cpp,$(TEST_DIR)/%.o,$(TEST_SRCS)) $(call engine_objects,$(TEST_DIR)/engine)
+TEST_FLAGS := $(WARNINGS) -O1 -g -I$(CATCH_DIR) $(TEST_EXTRA)
 
 test: $(TEST_DIR)/run_tests
 	./$(TEST_DIR)/run_tests
@@ -42,11 +64,17 @@ test-asan:
 
 $(TEST_DIR)/catch_amalgamated.o: $(CATCH_DIR)/catch_amalgamated.cpp $(CATCH_DIR)/catch_amalgamated.hpp
 	@mkdir -p $(dir $@)
-	$(CXX) -std=c++20 -O1 -I$(CATCH_DIR) -c $< -o $@
+	$(CXX) -std=c++20 -O1 $(TEST_EXTRA) -I$(CATCH_DIR) -c $< -o $@
 
-$(TEST_DIR)/%.o: tests/%.cpp tests/helpers.h $(SRCS) $(HDRS)
+$(TEST_DIR)/engine/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(TEST_FLAGS) $(TEST_EXTRA) -c $< -o $@
+	$(CXX) $(TEST_FLAGS) -MMD -MP -c $< -o $@
+
+$(TEST_DIR)/%.o: tests/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(TEST_FLAGS) -MMD -MP -c $< -o $@
 
 $(TEST_DIR)/run_tests: $(TEST_OBJS) $(TEST_DIR)/catch_amalgamated.o
 	$(CXX) $(TEST_EXTRA) $^ -o $@
+
+-include $(shell find $(BUILD) -name '*.d' 2>/dev/null)

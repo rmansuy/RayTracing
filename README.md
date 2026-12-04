@@ -39,8 +39,8 @@ sips -s format png render.ppm --out render.png
 
 | Command        | Effect                                                            |
 |----------------|-------------------------------------------------------------------|
-| `make release` | optimised build (`build/raytracing`)                              |
-| `make debug`   | build with memory and undefined-behaviour checks (ASan, UBSan)    |
+| `make release` | optimised build (`build/raytracing`); only changed modules are recompiled |
+| `make debug`   | build with memory and undefined-behaviour checks (ASan, UBSan): `build/raytracing-debug` |
 | `make run`     | build, then render `data/scene.txt` into `render.ppm`             |
 | `make test`    | build and run the unit tests                                      |
 | `make test-asan` | the same tests with the memory and undefined-behaviour checks   |
@@ -131,20 +131,27 @@ make test
 | `tests/test_expr.cpp`      | formula language (precedence, built-ins, functions, curves, errors) and scene file reader |
 | `tests/test_geometry.cpp`  | ray-triangle hits, BVH against a brute-force search, shapes, placed copies, moving objects |
 | `tests/test_lighting.cpp`  | random sampling, Fresnel, refraction, lamp beams and cut-off, fog (against numerical integration), image filters, denoiser |
+| `tests/test_end_to_end.cpp` | whole renders: white furnace (a white ball under an even sky must vanish), same image whatever the number of threads, small reference scene compared with `tests/data/reference.ppm` |
 
 Run one group with a tag, e.g. `./build/tests/run_tests "[fog]"`.
 
+After a change meant to alter the pictures, check the new reference render and save it:
+
+```bash
+RAYTRACING_UPDATE_REFERENCE=1 ./build/tests/run_tests "[reference]"
+```
+
 ## Code layout
 
-The engine is header-only, grouped by layer; each layer only uses the ones above it.
+Each module is a header (`.h`, the interface) and, when it has real work to do, a source file (`.cpp`) compiled on its own. Modules are grouped by layer; each layer only uses the ones above it.
 
 | Folder / file    | Role                                                                                   |
 |------------------|----------------------------------------------------------------------------------------|
-| `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling              |
-| `src/geometry/`  | materials, triangle mesh and BVH (`mesh.h`), basic shapes (`mesh_builders.h`), moving objects (`shapes.h`) |
-| `src/scene/`     | scene file reader (`config.h`), formula language (`expr.h`), HDR images, scene builder (`scene_loader.h`) |
-| `src/render/`    | sky, lamps, fog, world, camera, the path tracer itself (`integrator.h`) and the multithreaded loop (`renderer.h`) |
-| `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop.h` (the whole chain from light to picture), PPM output |
+| `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling, pixel grids (`pixel_grid.h`: `Image` and per-pixel data) |
+| `src/geometry/`  | materials, triangle mesh and BVH (`mesh`), basic shapes (`mesh_builders`), moving objects (`shapes.h`) |
+| `src/scene/`     | scene file reader (`config`), formula language (`expr`), HDR images, scene builder (`scene_loader`) |
+| `src/render/`    | sky, lamps, fog, world, camera, the path tracer itself (`integrator`) and the multithreaded loop (`renderer`) |
+| `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop` (the whole chain from light to picture), PPM output |
 | `src/main.cpp`   | command line: loads the scene, renders, develops and writes the image                  |
 
 ## Credits

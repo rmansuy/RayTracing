@@ -132,17 +132,17 @@ TEST_CASE("Fog phase function integrates to one", "[fog]") {
 
 TEST_CASE("Image filters", "[image]") {
     const int w = 41, h = 31;
-    std::vector<double> dot_image(w * h, 0.0);
-    dot_image[15 * w + 20] = 1;
-    gaussian_blur(dot_image, w, h, 3.0);
+    PixelGrid<double> dot_image(w, h, 0.0);
+    dot_image.at(20, 15) = 1;
+    gaussian_blur(dot_image, 3.0);
     double sum = 0;
     for (double v : dot_image) sum += v;
     CHECK_THAT(sum, WithinAbs(1, 1e-9));  // blurring keeps the energy (away from the borders)
-    CHECK(dot_image[15 * w + 20] > dot_image[15 * w + 23]);
+    CHECK(dot_image.at(20, 15) > dot_image.at(23, 15));
 
-    std::vector<Color> flat(w * h, Color{0.5, 0.5, 0.5});
-    vignette(flat, w, h, 0.5);
-    CHECK_THAT(flat[15 * w + 20].x, WithinAbs(0.5, 1e-12));  // the center is untouched
+    Image flat(w, h, Color{0.5, 0.5, 0.5});
+    vignette(flat, 0.5);
+    CHECK_THAT(flat.at(20, 15).x, WithinAbs(0.5, 1e-12));  // the center is untouched
     CHECK(flat[0].x < 0.3);                                // the corners are darker
 
     double previous = -1;
@@ -157,10 +157,10 @@ TEST_CASE("Image filters", "[image]") {
 
 TEST_CASE("The denoiser leaves an even surface unchanged", "[image][denoise]") {
     const int w = 32, h = 24;
-    std::vector<Color> image(w * h, Color{0.2, 0.3, 0.4});
-    std::vector<Guide> guides(w * h, Guide{true, {0.5, 0.5, 0.5}, {0, 1, 0}, {0, 0, 0}, 5.0});
+    Image image(w, h, Color{0.2, 0.3, 0.4});
+    PixelGrid<Guide> guides(w, h, Guide{true, {0.5, 0.5, 0.5}, {0, 1, 0}, {0, 0, 0}, 5.0});
     for (int i = 0; i < w * h; ++i) guides[i].position = {i % w * 0.01, 0, i / w * 0.01};
-    denoise(image, w, h, guides, std::vector<double>(w * h, 0.001), 1.0, 5);
+    denoise(image, guides, PixelGrid<double>(w, h, 0.001), 1.0, 5);
     for (const Color& c : image) {
         REQUIRE_THAT(c.x, WithinAbs(0.2, 1e-9));
         REQUIRE_THAT(c.z, WithinAbs(0.4, 1e-9));

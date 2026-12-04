@@ -5,6 +5,7 @@
 #include <cmath>
 #include <random>
 
+#include "core/math.h"
 #include "core/vec3.h"
 
 using Rng = std::mt19937;
