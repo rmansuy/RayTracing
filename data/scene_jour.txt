@@ -1,0 +1,1238 @@
+# =====================================================================
+#  Raytraycing : description complète de la scène
+# =====================================================================
+#
+#  Tout ce qui est dessiné est décrit ici : voiture, décor, ciel, lumière.
+#  Le programme ne contient que le moteur (calcul des rayons, matériaux)
+#  et les briques de base : plan, boîte, ellipsoïde, tore, cylindre et
+#  surface paramétrique.
+#
+#  FORMAT
+#    # commentaire (jusqu'à la fin de la ligne)
+#    [type nom]            début d'une section (le nom est parfois facultatif)
+#    cle = valeur          un nombre, une liste de nombres, un mot ou une formule
+#    let nom = formule     valeur intermédiaire, utilisable par les lignes suivantes
+#    1.30 0 0              une ligne de valeurs (points d'une courbe, copies d'un objet)
+#
+#  REPÈRE (en mètres)
+#    X vers l'avant de la voiture, Y vers le haut, Z vers le côté droit.
+#    Le sol est à y = 0 et la voiture est centrée en 0.
+#
+#  FORMULES
+#    nombres     1.5   -2   3e-2   pi
+#    opérations  + - * / ^ (puissance)   ( )
+#    tests       < <= > >= == !=   and or not      (vrai = 1, faux = 0)
+#    fonctions   abs sqrt sq(=carré) pow exp log sin cos tan asin acos atan
+#                atan2(y,x) hypot(a,b) min max clamp(v,lo,hi) floor ceil
+#                round sign spow(a,e)=signe(a)*|a|^e smoothstep(a,b,x)
+#                mix(a,b,t) if(test, si_vrai, si_faux) mod(a,b) rad(degrés)
+#                noise(x,y,z) : valeur aléatoire lisse entre -1 et 1
+#                fbm(x,y,z)   : la même en plusieurs couches (nuages, taches)
+#    On peut aussi appeler les [function] et les [curve] définies ici,
+#    et utiliser les noms de la section [variables].
+#    Là où un simple nombre est attendu (ex. position), on peut écrire
+#    un nom de variable ou une formule SANS espaces (ex. 2*pi, -front_axle).
+#
+#  OBJETS
+#    material = nom        matériau de l'objet
+#    regions = a b c       zones qui changent le matériau ou percent un trou
+#    repeat = k 5          construit l'objet 5 fois ; k vaut 0, 1, 2, 3, 4
+#                          dans les formules de l'objet
+#    lignes "x y z"        une copie de l'objet à chaque position ; on peut
+#                          ajouter un angle (degrés, autour de la verticale)
+#                          puis le mot mirror (copie vue dans un miroir)
+#    copies = nom          utilise les lignes d'une section [copies nom]
+#    mirror = yes          ajoute la copie symétrique (z -> -z) de chaque copie
+#
+#  Une clé mal orthographiée est signalée au lancement (warning), une
+#  erreur indique le numéro de ligne.
+#  Pour connaître la valeur d'une formule :
+#    ./build/raytraycing data/scene.txt --eval "body_half_width(1.2)"
+
+# =====================================================================
+#  Rendu et caméra
+# =====================================================================
+
+[render]
+width = 1280            # taille de l'image en pixels
+height = 720
+samples = 100           # rayons par pixel : plus il y en a, moins l'image a de grain
+max_depth = 10          # longueur maximale d'une chaîne de rayons (reflets, vitres)
+epsilon = 0.001         # décalage évitant qu'un rayon se touche lui-même
+exposure = 0.55         # luminosité générale de la photo
+tone = film             # film = rendu d'un appareil photo, plain = valeurs brutes
+bloom = 0.35            # halo autour des reflets très brillants (0 = aucun)
+bloom_size = 0.010      # largeur du halo (fraction de la hauteur de l'image)
+
+[camera]
+look_from = 6.3 1.05 5.5    # position de l'œil
+look_at   = 0.15 0.52 0.0   # point visé
+up = 0 1 0                  # direction du haut de l'image
+fov = 24                    # angle de vue vertical, en degrés (petit = téléobjectif)
+aperture = 0.02             # diamètre de l'objectif : 0 = tout est net, grand = fond flou
+focus_distance = 7.2        # distance à laquelle l'image est parfaitement nette
+
+# =====================================================================
+#  Ciel et lumière
+#  La couleur du ciel est donnée par trois formules (red, green, blue)
+#  de la direction regardée x, y, z (y = 1 : droit vers le haut).
+# =====================================================================
+
+[sky]
+# Ciel photographié : panorama HDR (licence CC0, polyhaven.com) rangé dans data/sky.
+# Le chemin est relatif au dossier de ce fichier.
+image = sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr
+image_rotation = sun_azimuth-photo_sun_azimuth   # tourne la photo pour que son soleil soit dans la direction du soleil
+image_strength = 2.0                # luminosité de la photo
+image_limit = 6                     # plafond : le soleil de la photo est remplacé par celui du moteur
+#
+# Ciel calculé (ancienne version) : pour le retrouver, mettez un # devant les
+# quatre lignes "image..." ci-dessus et enlevez ceux des lignes ci-dessous.
+# let up = max(y, 0)
+# let haze = exp(-6 * up)                     # 1 à l'horizon, 0 vers le haut
+# let sx = x / (up + 0.22)                    # nuages : plafond plat vu en perspective
+# let sz = z / (up + 0.22)
+# let cloud = smoothstep(0.02, 0.50, fbm(sx * 1.1 + 3.1, 1.7, sz * 1.1)) * smoothstep(0.0, 0.16, y)
+# let halo = 0.9 * pow(max(0, x * sun_x + y * sun_y + z * sun_z), 40)   # clarté autour du soleil
+# red   = mix(mix(0.10, 0.78, haze), 1.25, cloud) + halo
+# green = mix(mix(0.27, 0.87, haze), 1.25, cloud) + halo
+# blue  = mix(mix(0.78, 1.00, haze), 1.30, cloud) + halo * 0.9
+sun_direction = sun_x sun_y sun_z   # direction vers le soleil
+sun_color = 1 0.96 0.88             # teinte de la lumière du soleil
+sun_glow = 120                      # éclat du disque solaire dans les reflets
+sun_size = 3000                     # plus c'est grand, plus le disque est petit
+
+[lighting]
+sun = 3.0               # intensité du soleil
+sun_softness = 1.2      # flou du bord des ombres (rayon du soleil en degrés)
+bounces = 2             # rebonds de lumière suivis entre surfaces mates (ciel, sol, voiture)
+
+# =====================================================================
+#  Matériaux
+#  type = diffuse | metal | glass | thin_glass | paint | light
+#    color    : couleur (rouge vert bleu, de 0 à 1 ; plus pour "light")
+#    fuzz     : flou du reflet (metal, paint), 0 = miroir net
+#    ior      : indice de réfraction (glass, thin_glass)
+#    shine    : part de reflet vue de face (paint)
+#    fresnel  : augmentation du reflet vu de biais (paint), 0 à 1
+#    specular : éclat du soleil sur une surface mate (diffuse, paint)
+#    specular_power : plus c'est grand, plus cet éclat est petit et net
+#    texture  : formule de x, y, z (position) qui multiplie la couleur
+#    bump     : formule de x, y, z donnant le relief (hauteur en mètres) :
+#               grain, ondulations du vernis... seul l'éclairage change
+#    bump_step: distance de mesure de la pente du relief (petit = relief fin)
+#    flakes   : paillettes métalliques qui scintillent au soleil (diffuse, paint)
+#               flake_size (m), flake_spread (inclinaison), flake_power
+#               (netteté de chaque éclat), flake_color
+# =====================================================================
+
+[material paint]        # carrosserie rouge métallisée vernie
+type = paint
+color = 0.46 0.008 0.010
+shine = 0.06
+fresnel = 1.0
+flakes = 0.22           # paillettes sous le vernis
+flake_size = 0.0007
+flake_spread = 0.30
+flake_power = 50
+flake_color = 0.95 0.22 0.14
+bump = 0.00003 * noise(x * 160, y * 160, z * 160)   # légère "peau d'orange" du vernis
+
+[material glass]        # vitres teintées
+type = thin_glass
+color = 0.60 0.66 0.66
+
+[material lamp_glass]   # verre des phares
+type = thin_glass
+color = 0.94 0.96 0.97
+
+[material dark]         # noir mat
+type = diffuse
+color = 0.02 0.02 0.02
+
+[material trim]         # joints et montants noirs, légèrement brillants
+type = paint
+color = 0.012 0.012 0.013
+shine = 0.04
+fresnel = 0.7
+
+[material carbon]       # bas de caisse
+type = paint
+color = 0.03 0.03 0.032
+shine = 0.03
+fresnel = 0.5
+fuzz = 0.08
+
+[material grille]       # grillage des prises d'air
+type = metal
+color = 0.16 0.16 0.17
+fuzz = 0.35
+
+[material chrome]
+type = metal
+color = 0.9 0.9 0.92
+fuzz = 0.02
+
+[material alloy]        # jantes
+type = metal
+color = 0.56 0.57 0.60
+fuzz = 0.14
+
+[material tire]
+type = diffuse
+color = 0.028 0.028 0.03
+specular = 0.10
+specular_power = 12
+
+[material groove]       # rainures des pneus
+type = diffuse
+color = 0.006 0.006 0.006
+
+[material brake]        # disques de frein
+type = metal
+color = 0.42 0.42 0.44
+fuzz = 0.30
+
+[material caliper]      # étriers jaunes
+type = paint
+color = 0.80 0.58 0.02
+shine = 0.05
+fresnel = 0.6
+
+[material lamp_housing] # fond des phares
+type = paint
+color = 0.05 0.05 0.055
+shine = 0.20
+fresnel = 0.6
+fuzz = 0.06
+
+[material lamp_lens]    # lentilles des phares
+type = metal
+color = 0.80 0.86 0.95
+fuzz = 0.0
+
+[material drl]          # feux de jour
+type = light
+color = 6 6 6.6
+
+[material amber]        # clignotants
+type = paint
+color = 0.85 0.35 0.02
+shine = 0.10
+fresnel = 0.6
+
+[material taillight]    # feux arrière allumés
+type = light
+color = 2.2 0.08 0.04
+
+[material tail_lens]    # verre rouge des feux arrière
+type = paint
+color = 0.30 0.006 0.006
+shine = 0.08
+fresnel = 0.8
+
+[material mirror_glass] # miroir des rétroviseurs
+type = metal
+color = 0.80 0.82 0.85
+fuzz = 0.0
+
+[material interior]
+type = diffuse
+color = 0.05 0.05 0.055
+
+[material leather]      # sièges fauves
+type = diffuse
+color = 0.42 0.24 0.12
+specular = 0.06
+specular_power = 20
+bump = 0.0002 * noise(x * 300, y * 300, z * 300)   # grain du cuir
+bump_step = 0.0001
+
+[material asphalt]      # grain fin + grandes taches
+type = paint
+color = 0.105 0.105 0.11
+shine = 0.012
+fresnel = 0.22
+fuzz = 0.18
+texture = 1 + 0.25 * fbm(x * 70, 0.3, z * 70) + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
+bump = 0.0005 * fbm(x * 40, 0.7, z * 40)    # gravillons
+bump_step = 0.0005
+
+[material road_paint]   # lignes blanches un peu usées
+type = diffuse
+color = 0.66 0.66 0.62
+texture = 0.85 + 0.25 * fbm(x * 25, 1.1, z * 25)
+
+[material grass]
+type = diffuse
+color = 0.085 0.115 0.045
+texture = 1 + 0.5 * fbm(x * 0.9, 5.2, z * 0.9) + 0.3 * fbm(x * 12, 2.2, z * 12)
+
+[material foliage]      # feuillage : touffes claires et sombres, relief des branches
+type = diffuse
+color = 0.045 0.080 0.028
+let clumps = 0.65 + 0.7 * smoothstep(-0.35, 0.45, fbm(x * 2.2, y * 2.2, z * 2.2))
+texture = clumps * (0.8 + 0.5 * noise(x * 0.07, 3.3, z * 0.07))     # chaque arbre un peu différent
+bump = 0.30 * fbm(x * 1.1, y * 1.1, z * 1.1) + 0.04 * noise(x * 7, y * 7, z * 7)
+bump_step = 0.02
+
+[material bark]         # troncs
+type = diffuse
+color = 0.09 0.075 0.06
+texture = 0.8 + 0.3 * noise(x * 3, y * 12, z * 3)
+
+[material hills]        # collines lointaines, bleuies par la distance
+type = diffuse
+color = 0.13 0.18 0.23
+texture = 1 + 0.25 * fbm(x * 0.02, y * 0.04, z * 0.02)
+
+# =====================================================================
+#  Dimensions principales
+# =====================================================================
+
+[variables]
+# --- soleil
+sun_azimuth = -32               # vu de dessus, en degrés : 0 = devant la voiture, 90 = à sa droite
+sun_height = 48                 # hauteur au-dessus de l'horizon, en degrés
+photo_sun_azimuth = 214         # où se trouve le soleil dans la photo du ciel (le programme
+                                # l'indique au lancement) ; la hauteur, 48°, est reprise au-dessus
+sun_x = cos(rad(sun_height)) * cos(rad(sun_azimuth))
+sun_y = sin(rad(sun_height))
+sun_z = cos(rad(sun_height)) * sin(rad(sun_azimuth))
+
+# --- décor
+trees = 220                     # nombre d'arbres isolés
+
+# --- caisse
+half_length = 2.30              # demi-longueur (voiture de 4,60 m)
+nose_sharpness = 5              # nez vu de dessus (petit = pointu)
+tail_sharpness = 9              # arrière vu de dessus (grand = carré)
+nose_profile = 4.5              # nez vu de profil (petit = arrondi, grand = carré)
+tail_profile = 12
+body_power = 5                  # coupe de la caisse : 2 = ellipse, grand = rectangle
+shoulder_power = 9              # idem pour le dessus : grand = arête nette sur les ailes
+tumblehome = 0.05               # rétrécissement de la caisse vers le haut (flancs galbés)
+tuck_under = 0.03               # rétrécissement vers le bas
+scoop_height = 0.54             # hauteur du creux dans les portières
+scoop_spread = 0.13
+lip_size = 0.022                # débord de la jupe au bas de la caisse
+flare_size = 0.016              # renflement des ailes autour des roues
+shell_gap = 0.035               # recul de la doublure noire derrière la carrosserie
+sill_line = 0.215               # en dessous : bas de caisse noir
+
+# --- roues
+front_axle = 1.24               # X de l'essieu avant
+rear_axle = -1.41               # X de l'essieu arrière
+track = 0.80                    # distance entre l'axe de la voiture et le milieu d'une roue
+steer = 12                      # braquage des roues avant, en degrés
+wheel_radius = 0.345
+tire_squash = 0.006             # écrasement du pneu sur le sol
+hub_height = wheel_radius - tire_squash
+rim_radius = 0.247              # rayon intérieur du pneu
+tire_half_width = 0.130
+tire_mid = (wheel_radius + rim_radius) / 2
+tire_half_height = (wheel_radius - rim_radius) / 2
+arch_radius = 0.395             # rayon des passages de roue
+
+# --- habitacle
+cabin_rear = -1.98              # début (arrière)
+cabin_front = 0.98              # pied du pare-brise
+cabin_center = (cabin_rear + cabin_front) / 2
+cabin_half_length = (cabin_front - cabin_rear) / 2
+cabin_floor = 0.45              # bas des coupes (caché dans la caisse)
+cabin_belt = 0.88               # au-dessus, les flancs penchent vers l'intérieur
+cabin_taper = 0.20              # inclinaison des flancs (0 = vertical)
+cabin_max_half_width = 0.80
+cabin_plan_sharpness = 3.2      # habitacle vu de dessus
+cabin_power = 4                 # coupe de l'habitacle
+sill = 0.905                    # bas des vitres
+seal = 0.014                    # largeur des joints noirs autour des vitres
+
+# --- rétroviseurs : coque en goutte, arrondie devant, miroir à l'arrière
+mirror_front = 0.585            # X du nez de la coque
+mirror_length = 0.15
+mirror_y = 0.94                 # centre du miroir
+mirror_z = 0.93
+mirror_half_height = 0.044
+mirror_half_width = 0.082
+mirror_power = 3                # forme du miroir : 2 = ovale, grand = rectangle
+
+# --- phares (vus de dessus : une goutte allongée sur l'aile)
+lamp_rear = 1.50                # X de la pointe arrière
+lamp_length = 0.52
+lamp_axis_rear = 0.765          # Z de l'axe du phare à la pointe arrière...
+lamp_axis_slope = 0.17          # ...qui se rapproche du centre vers l'avant
+lamp_width = 0.085              # demi-largeur maximale
+lamp_depth = 0.07               # profondeur du fond du phare
+
+# =====================================================================
+#  Courbes de profil : une ligne "position valeur" par point.
+#  La courbe passe en douceur par tous les points.
+# =====================================================================
+
+[curve body_width]       # demi-largeur de la caisse selon x
+-2.30 0.90
+-1.90 0.955
+-1.41 0.985
+-0.60 0.945
+ 0.30 0.935
+ 1.24 0.965
+ 1.90 0.90
+ 2.30 0.78
+
+[curve body_top]         # hauteur des ailes / ligne d'épaule selon x
+-2.30 0.88
+-1.90 0.945
+-1.41 0.975
+-1.00 0.94
+-0.50 0.89
+ 0.30 0.875
+ 0.90 0.85
+ 1.24 0.815
+ 1.70 0.715
+ 2.05 0.53
+ 2.30 0.42
+
+[curve body_bottom]      # hauteur du bas de caisse selon x
+-2.30 0.34
+-1.80 0.19
+-1.00 0.15
+ 1.90 0.15
+ 2.30 0.19
+
+[curve hood_dip]         # creux du capot entre les ailes selon x
+-2.30 0.03
+-2.00 0.05
+-1.41 0.07
+-0.90 0.0
+ 0.70 0.0
+ 1.00 0.04
+ 1.30 0.09
+ 1.90 0.07
+ 2.30 0.02
+
+[curve side_scoop]       # profondeur du creux dans les portières selon x
+-0.95 0.0
+-0.80 0.04
+-0.62 0.085
+-0.40 0.07
+ 0.30 0.03
+ 0.90 0.0
+
+[curve cabin_top]        # ligne de toit selon x
+-1.95 0.86
+-1.75 0.93
+-1.40 1.01
+-1.00 1.11
+-0.60 1.19
+-0.25 1.205
+ 0.10 1.155
+ 0.45 1.02
+ 0.80 0.81
+ 0.98 0.70
+
+[curve rim_profile]      # rayon de la jante selon z (0 = milieu de la roue, + = extérieur)
+-0.132 0.252
+-0.118 0.232
+-0.040 0.210
+ 0.070 0.216
+ 0.110 0.228
+ 0.124 0.238
+ 0.134 0.254
+
+# =====================================================================
+#  Fonctions
+# =====================================================================
+
+[function squircle]             # rayon d'un "cercle carré" dans la direction (c, s)
+args = c s n                    # n = 2 : cercle ; n grand : carré aux coins arrondis
+value = pow(pow(abs(c), n) + pow(abs(s), n), -1 / n)
+
+[function plan_round]           # arrondi d'une extrémité vue de dessus
+args = r p                      # r : 0 au centre, 1 au bout ; p : forme
+value = pow(max(0, 1 - pow(min(r, 1), p)), 1 / p)
+
+# --- caisse
+
+[function body_half_width]      # demi-largeur réelle de la caisse
+args = x
+value = body_width(x) * plan_round(abs(x) / half_length, if(x > 0, nose_sharpness, tail_sharpness))
+
+[function body_mid]             # milieu de la coupe de la caisse (hauteur)
+args = x
+value = (body_bottom(x) + body_top(x)) / 2
+
+[function body_half_height]
+args = x
+value = (body_top(x) - body_bottom(x)) / 2
+
+[function end_round]            # arrondi du nez et de la poupe vus de profil
+args = x
+value = plan_round(abs(x) / half_length, if(x > 0, nose_profile, tail_profile))
+
+[function body_lean]            # largeur relative selon la hauteur (up : -1 dessous, 1 dessus)
+args = up
+value = 1 - tumblehome * smoothstep(0.1, 1, up) - tuck_under * smoothstep(-0.2, -1, up)
+
+[function body_surface_y]       # hauteur du dessus de la carrosserie au point (x, z)
+args = x z
+let w = max(body_half_width(x), 1e-6)
+let first = pow(1 - pow(min(abs(z) / w, 1), shoulder_power), 1 / shoulder_power)
+let side = min(abs(z) / (w * body_lean(first)), 1)
+let up = pow(1 - pow(side, shoulder_power), 1 / shoulder_power)
+value = body_mid(x) + body_half_height(x) * end_round(x) * up - hood_dip(x) * sq(1 - side * side)
+
+[function wheel_distance]       # distance au moyeu le plus proche, vue de côté
+args = x y
+value = min(hypot(x - front_axle, y - wheel_radius), hypot(x - rear_axle, y - wheel_radius))
+
+[function side_flare]           # renflement des ailes autour des passages de roue
+args = x y
+value = flare_size * exp(-sq((wheel_distance(x, y) - arch_radius - 0.03) / 0.08))
+
+[function body_side_z]          # demi-largeur de la carrosserie à la hauteur y (flancs)
+args = x y
+let mid = body_mid(x)
+let up = clamp((y - mid) / (body_half_height(x) * if(y > mid, end_round(x), 1)), -1, 1)
+let p = if(up > 0, shoulder_power, body_power)
+let side = pow(1 - pow(abs(up), p), 1 / p)
+let scoop = side_scoop(x) * exp(-sq((y - scoop_height) / scoop_spread))
+let flare = side_flare(x, y) * smoothstep(0.97, 0.80, up)
+value = body_half_width(x) * body_lean(up) * side * (1 - scoop) + flare * side * side * side
+
+# --- habitacle
+
+[function cabin_half_width]     # demi-largeur de l'habitacle (vu de dessus)
+args = x
+value = cabin_max_half_width * plan_round(abs(x - cabin_center) / cabin_half_length, cabin_plan_sharpness)
+
+[function cabin_mid]            # milieu de la coupe de l'habitacle (hauteur)
+args = x
+value = (cabin_floor + cabin_top(x)) / 2
+
+[function cabin_half_height]
+args = x
+value = (cabin_top(x) - cabin_floor) / 2
+
+[function cabin_lean]           # 0 sous la ceinture, 1 au toit
+args = x y
+let top = cabin_top(x)
+value = if(top > cabin_belt, clamp((y - cabin_belt) / (top - cabin_belt), 0, 1), 0)
+
+[function cabin_side]           # |z| relatif : 0 = axe de la voiture, 1 = flanc
+args = x y z
+let w = cabin_half_width(x) * (1 - cabin_taper * cabin_lean(x, y))
+value = if(w > 1e-6, abs(z) / w, 1)
+
+[function cabin_surface_y]      # hauteur du dessus de l'habitacle au point (x, z)
+args = x z
+let w = max(cabin_half_width(x), 1e-6)
+let first = cabin_mid(x) + cabin_half_height(x) * pow(1 - pow(min(abs(z) / w, 1), cabin_power), 1 / cabin_power)
+let side = min(abs(z) / (w * (1 - cabin_taper * cabin_lean(x, first))), 1)
+value = cabin_mid(x) + cabin_half_height(x) * pow(1 - pow(side, cabin_power), 1 / cabin_power)
+
+# Les vitres : chaque fonction vaut 1 dans la vitre agrandie de m mètres
+# (m = 0 : la vitre elle-même ; m = seal : la vitre et son joint).
+
+[function windshield_zone]
+args = x y z m
+let on_top = y > cabin_mid(x) + 0.5 * cabin_half_height(x)
+value = on_top and cabin_side(x, y, z) < 0.76 + m / 0.75 and x > 0.06 - m and y > sill - m
+
+[function rear_screen_zone]     # lunette arrière
+args = x y z m
+let on_top = y > cabin_mid(x) + 0.5 * cabin_half_height(x)
+value = on_top and cabin_side(x, y, z) < 0.76 + m / 0.75 and x > -1.72 - m and x < -0.85 + m and y > 0.955 - m
+
+[function side_window_zone]     # bord arrière incliné vers l'avant
+args = x y z m
+let top = cabin_mid(x) + 0.82 * cabin_half_height(x)
+value = cabin_side(x, y, z) > 0.8 - m / 0.75 and y > sill - m and y < top + m and x < 0.80 + m and x > -0.80 + 0.45 * (y - sill) - m
+
+# --- phares
+
+# --- arbres : chaque arbre k reçoit des valeurs "au hasard" (toujours les mêmes)
+
+[function rand]                 # nombre pseudo-aléatoire entre 0 et 1, selon n et une graine
+args = n seed
+value = mod(sin(n * 12.9898 + seed * 78.233) * 43758.5453, 1)
+
+# Les arbres poussent en bosquets : l'arbre k appartient au bosquet floor(k / 6)
+# et se place au hasard autour de son centre.
+
+[function grove_x]
+args = g
+value = -280 + 560 * rand(g, 11)
+
+[function grove_z]              # surtout de l'autre côté de la piste (derrière la voiture)
+args = g
+value = if(rand(g, 12) < 0.8, -1, 1) * (55 + 120 * rand(g, 13))
+
+[function tree_x]
+args = k
+value = grove_x(floor(k / 6)) + 16 * (rand(k, 1) - 0.5)
+
+[function tree_z]
+args = k
+value = grove_z(floor(k / 6)) + 12 * (rand(k, 2) - 0.5)
+
+[function tree_size]            # rayon du houppier
+args = k
+value = 2.6 + 3.0 * rand(k, 4)
+
+[function tree_height]          # hauteur du centre du houppier
+args = k
+value = tree_size(k) * (1.2 + 0.4 * rand(k, 5))
+
+[function is_conifer]           # un arbre sur cinq est un conifère
+args = k
+value = rand(k, 6) < 0.2
+
+# --- rétroviseurs
+
+[function mirror_section]       # taille de la coque : 0 au nez, 1 au miroir
+args = u
+value = pow(1 - pow(1 - u, 2.4), 0.5)
+
+[function mirror_edge]          # 1 au bord du miroir, 0 au centre
+args = y z
+value = pow(pow(abs(y - mirror_y) / mirror_half_height, mirror_power) + pow(abs(abs(z) - mirror_z) / mirror_half_width, mirror_power), 1 / mirror_power)
+
+[function lamp_x]               # f : 0 à la pointe arrière du phare, 1 au bout avant
+args = f
+value = lamp_rear + lamp_length * f
+
+[function lamp_axis]            # Z de l'axe du phare
+args = f
+value = lamp_axis_rear - lamp_axis_slope * f
+
+[function lamp_half_width]      # goutte : pointue à l'arrière, arrondie à l'avant
+args = f
+let g = clamp(f, 0, 1)
+value = lamp_width * sqrt(g) * if(g > 0.8, sqrt(1 - sq((g - 0.8) / 0.2)), 1)
+
+[function in_lamp]              # 1 si le point (x, z) est dans un phare, vu de dessus
+args = x z
+let f = (x - lamp_rear) / lamp_length
+value = f > 0 and f < 1 and abs(abs(z) - lamp_axis(f)) < lamp_half_width(f)
+
+# =====================================================================
+#  Décor : piste, herbe, arbres et collines
+# =====================================================================
+
+[plane ground]
+y = 0
+half_size = 3000
+material = asphalt
+regions = road_lines verge
+
+[region road_lines]             # deux lignes blanches le long de la piste
+when = abs(abs(z + 0.3) - 3.7) < 0.06
+material = road_paint
+
+[region verge]                  # herbe au-delà de la piste
+when = abs(z + 0.3) > 8
+material = grass
+
+[surface treeline]              # rideau d'arbres autour de la piste
+u = 0 2*pi 3000
+v = 0 1 5
+wrap_u = yes
+let far = 300 + 45 * fbm(cos(u) * 5, 4.4, sin(u) * 5)      # lisière ondulée
+let crowns = 5 * abs(noise(cos(u) * 140, 2.2, sin(u) * 140)) + 4 * abs(noise(cos(u) * 55, 5.1, sin(u) * 55)) + 1.5 * fbm(cos(u) * 300, 7.7, sin(u) * 300)
+let h = 12 + 8 * fbm(cos(u) * 12, 0.5, sin(u) * 12) + crowns
+x = (far + 10 * v * v) * cos(u)
+y = h * (1 - sq(1 - v))
+z = (far + 10 * v * v) * sin(u)
+material = foliage
+
+[surface tree_crown]            # houppiers : boules bosselées ou cônes (conifères)
+repeat = k trees
+u = 0 pi 28                     # de bas en haut
+v = 0 2*pi 40                   # autour du tronc
+wrap_v = yes
+let s = tree_size(k)
+let t = (1 - cos(u)) / 2        # 0 en bas, 1 en haut
+let dx = sin(u) * cos(v)
+let dz = sin(u) * sin(v)
+let lobes = 0.42 * fbm(dx * 2.0 + k * 3.7, cos(u) * 2.0, dz * 2.0) + 0.14 * noise(dx * 9 + k, cos(u) * 9, dz * 9)
+let round = s * sin(u) * (1 + 0.25 * rand(k, 7) * cos(v - 6 * rand(k, 8)))       # houppier un peu penché
+let tiers = 1 - 0.30 * mod(t * 7, 1)                                                # étages de branches
+let cone = s * 0.62 * (1 - t) * smoothstep(0, 0.08, t) * tiers
+let reach = if(is_conifer(k), cone, round) * (1 + lobes)
+x = tree_x(k) + reach * cos(v)
+y = if(is_conifer(k), tree_height(k) - s + 3.4 * s * t, tree_height(k) - 0.9 * s * cos(u) * (1 + lobes))
+z = tree_z(k) + reach * sin(v)
+material = foliage
+
+[cylinder tree_trunk]
+repeat = k trees
+from = tree_x(k) 0 tree_z(k)
+to = tree_x(k) tree_height(k) tree_z(k)
+radius = 0.05*tree_size(k)
+segments = 10
+material = bark
+
+[surface hills]                 # collines à l'horizon
+u = 0 2*pi 720
+v = 0 1 4
+wrap_u = yes
+let h = 130 + 110 * fbm(cos(u) * 2.2 + 7, 1.3, sin(u) * 2.2)
+x = (1300 + 500 * v) * cos(u)
+y = h * (1 - sq(1 - v))
+z = (1300 + 500 * v) * sin(u)
+material = hills
+
+# =====================================================================
+#  Carrosserie : surface paramétrique
+#    u parcourt la longueur (0 à pi, plus de coupes au nez et à l'arrière)
+#    v fait le tour de chaque coupe (0 à 2*pi)
+#    u, v = début fin nombre_de_points
+# =====================================================================
+
+[surface body]
+u = 0 pi 440
+v = 0 2*pi 280
+wrap_v = yes                    # chaque coupe est fermée
+let px = -half_length * cos(u)
+let q = squircle(cos(v), sin(v), if(sin(v) > 0, shoulder_power, body_power))
+let side = q * cos(v)           # -1 = flanc gauche, 1 = flanc droit
+let up = q * sin(v)             # -1 = dessous, 1 = dessus
+let rise = body_half_height(px) * if(up > 0, end_round(px), 1)
+let py = body_mid(px) + rise * up - if(up > 0, hood_dip(px) * sq(1 - side * side), 0)
+let lip = lip_size * smoothstep(-0.80, -0.97, up)
+let scoop = side_scoop(px) * exp(-sq((py - scoop_height) / scoop_spread))
+let flare = side_flare(px, py) * smoothstep(0.97, 0.80, up)
+x = px + lip * spow(px / half_length, 9)
+y = py
+z = body_half_width(px) * (body_lean(up) + lip) * side * (1 - scoop) + flare * spow(side, 3)
+material = paint
+regions = wheel_arches cockpit headlight_cover hood_vent nose_intakes side_intakes fender_vents engine_bay taillight_rings taillight_lenses tail_grille exhaust_ports underbody panel_lines door_handles
+
+# --- Zones de la carrosserie : testées dans l'ordre de la liste "regions",
+#     la première dont la condition "when" est vraie donne le matériau
+#     ("hole" = trou). x, y, z = point touché.
+
+[region wheel_arches]           # passages de roue
+when = abs(z) > 0.5 and wheel_distance(x, y) < arch_radius
+material = hole
+
+[region cockpit]                # ouverture sous l'habitacle : on voit l'intérieur
+when = y > 0.6 and x > -0.80 and x < 0.68 and abs(z) < cabin_half_width(x) * 0.86 - 0.02
+material = hole
+
+[region headlight_cover]        # verre des phares, dans le prolongement de l'aile
+when = y > 0.38 and x > 1.4 and in_lamp(x, z)
+material = lamp_glass
+
+[region hood_vent]              # sortie d'air du capot : trapèze arrondi
+when = y > 0.5 and x > 1.4 and pow((x - 1.64) / 0.12, 4) + pow(z / (0.29 + 0.5 * (1.64 - x)), 4) < 1
+material = hole
+
+[region nose_intakes]           # bouche centrale et deux prises d'air latérales
+let az = abs(z)
+let center = pow(az / 0.27, 4) + pow((y - 0.30) / 0.07, 4) < 1
+let outer = pow((az - 0.56) / 0.165, 4) + pow((y - 0.315) / 0.085, 4) < 1
+when = x > 1.85 and (center or outer)
+material = hole
+
+[region side_intakes]           # prise d'air en goutte devant la roue arrière
+let f = clamp((-0.40 - x) / 0.52, 0, 1)     # 0 = pointe avant, 1 = bord arrière
+let half = 0.13 * sqrt(f) * if(f > 0.85, sqrt(1 - sq((f - 0.85) / 0.15)), 1)
+when = abs(z) > 0.6 and abs(y - 0.56) < half
+material = hole
+
+[region fender_vents]           # ouïe inclinée derrière la roue avant
+when = abs(z) > 0.6 and abs(x - 0.725 - 0.30 * (y - 0.55)) < 0.020 and abs(y - 0.55) < 0.105
+material = hole
+
+[region engine_bay]             # compartiment moteur sous la lunette
+when = y > 0.75 and x > -1.75 and x < -0.80 and abs(z) < cabin_half_width(x) * 0.70
+material = dark
+
+[region underbody]              # bas de caisse, jupe et diffuseur arrière
+when = y < sill_line or (x < -1.90 and y < 0.40)
+material = carbon
+
+[region taillight_rings]        # feux ronds : un anneau allumé...
+let r = hypot(abs(z) - 0.58, y - 0.72)
+when = x < -2.10 and r > 0.048 and r < 0.068
+material = taillight
+
+[region taillight_lenses]       # ...dans une lentille rouge
+when = x < -2.10 and hypot(abs(z) - 0.58, y - 0.72) < 0.085
+material = tail_lens
+
+[region tail_grille]
+when = x < -2.10 and abs(z) < 0.42 and y > 0.60 and y < 0.78
+material = hole
+
+[region exhaust_ports]          # découpes autour des sorties d'échappement
+when = x < -2.10 and hypot(abs(z) - 0.22, y - 0.49) < 0.062
+material = dark
+
+[region panel_lines]            # joints entre les panneaux de carrosserie
+let az = abs(z)
+let on_side = az > 0.6 and y > 0.245 and y < 0.86
+let door = on_side and (abs(x - 0.62) < 0.005 or abs(x + 0.36) < 0.005 or (abs(y - 0.25) < 0.005 and x > -0.36 and x < 0.62))
+let hood = y > 0.6 and x > 0.80 and x < 1.47 and abs(az - (0.60 + 0.21 * (x - 0.80))) < 0.004
+let nose = y > 0.45 and az < 0.52 and abs(x - (2.10 - 0.55 * z * z)) < 0.004
+when = door or hood or nose
+material = dark
+
+[region door_handles]
+when = abs(z) > 0.6 and abs(x + 0.19) < 0.055 and abs(y - 0.80) < 0.011
+material = dark
+
+# --- Doublure noire : la même forme, un peu plus petite. C'est elle que
+#     l'on voit au fond des prises d'air, avec un grillage en losanges.
+
+[surface body_lining]
+u = 0 pi 200
+v = 0 2*pi 140
+wrap_v = yes
+let px = -half_length * cos(u)
+let q = squircle(cos(v), sin(v), if(sin(v) > 0, shoulder_power, body_power))
+let side = q * cos(v)
+let up = q * sin(v)
+let rise = body_half_height(px) * if(up > 0, end_round(px), 1) - shell_gap
+let py = body_mid(px) + rise * up - if(up > 0, hood_dip(px) * sq(1 - side * side), 0)
+let scoop = side_scoop(px) * exp(-sq((py - scoop_height) / scoop_spread))
+x = px * (1 - shell_gap / half_length)
+y = py
+z = body_half_width(px) * body_lean(up) * (1 - shell_gap / 0.95) * side * (1 - scoop)
+material = dark
+regions = lining_arches cockpit lamp_opening mesh_bars
+
+[region lining_arches]
+when = abs(z) > 0.5 and wheel_distance(x, y) < arch_radius + 0.03
+material = hole
+
+[region lamp_opening]
+when = y > 0.36 and x > 1.4 and in_lamp(x, z)
+material = hole
+
+[region mesh_bars]              # trois familles de barres : des losanges sur toutes les faces
+let t = 0.006
+let p = 0.03
+when = mod(x + y + z, p) < t or mod(x - y + z, p) < t or mod(x + y - z, p) < t
+material = grille
+
+# =====================================================================
+#  Phares : un fond en cuvette sous le verre, deux lentilles cerclées
+#  de chrome, un clignotant et un feu de jour allumé.
+#  Décrits pour le côté droit ; mirror = yes ajoute le côté gauche.
+# =====================================================================
+
+[surface headlight_bowl]
+u = 0 1 48                      # le long du phare
+v = -1 1 16                     # d'un bord à l'autre
+let px = lamp_x(u)
+let pz = lamp_axis(u) + lamp_half_width(u) * v
+x = px
+y = body_surface_y(px, pz) - lamp_depth * (1 - sq(sq(v))) * sqrt(sin(pi * u))
+z = pz
+material = lamp_housing
+mirror = yes
+
+[ellipsoid lamp_main]           # lentille principale
+center = lamp_x(0.72) body_surface_y(lamp_x(0.72),lamp_axis(0.72))-0.048 lamp_axis(0.72)
+radii = 0.034 0.034 0.034
+material = lamp_lens
+mirror = yes
+
+[torus lamp_main_ring]
+center = lamp_x(0.72) body_surface_y(lamp_x(0.72),lamp_axis(0.72))-0.030 lamp_axis(0.72)
+axis_u = 1 0 0
+axis_v = 0 0 1
+major_radius = 0.040
+minor_radius = 0.006
+material = chrome
+segments = 32
+tube_segments = 8
+mirror = yes
+
+[ellipsoid lamp_second]
+center = lamp_x(0.46) body_surface_y(lamp_x(0.46),lamp_axis(0.46))-0.042 lamp_axis(0.46)
+radii = 0.028 0.028 0.028
+material = lamp_lens
+mirror = yes
+
+[torus lamp_second_ring]
+center = lamp_x(0.46) body_surface_y(lamp_x(0.46),lamp_axis(0.46))-0.027 lamp_axis(0.46)
+axis_u = 1 0 0
+axis_v = 0 0 1
+major_radius = 0.033
+minor_radius = 0.005
+material = chrome
+segments = 32
+tube_segments = 8
+mirror = yes
+
+[ellipsoid lamp_indicator]      # clignotant orange
+center = lamp_x(0.24) body_surface_y(lamp_x(0.24),lamp_axis(0.24))-0.030 lamp_axis(0.24)
+radii = 0.024 0.016 0.017
+material = amber
+mirror = yes
+
+[surface daytime_light]         # tube lumineux le long du bord intérieur du phare
+u = 0.10 0.93 40
+v = 0 2*pi 8
+wrap_v = yes
+let px = lamp_x(u)
+let pz = lamp_axis(u) - 0.62 * lamp_half_width(u)
+x = px
+y = body_surface_y(px, pz) - 0.020 + 0.006 * sin(v)
+z = pz + 0.006 * cos(v)
+material = drl
+mirror = yes
+
+# =====================================================================
+#  Habitacle (pavillon et vitres)
+# =====================================================================
+
+[surface cabin]
+u = 0 pi 240
+v = 0 2*pi 200
+wrap_v = yes
+let px = cabin_center - cabin_half_length * cos(u)
+let q = squircle(cos(v), sin(v), cabin_power)
+let py = cabin_mid(px) + cabin_half_height(px) * q * sin(v)
+x = px
+y = py
+z = cabin_half_width(px) * (1 - cabin_taper * cabin_lean(px, py)) * q * cos(v)
+material = paint
+regions = windshield rear_screen side_windows window_seals cowl
+
+[region windshield]
+when = windshield_zone(x, y, z, 0)
+material = glass
+
+[region rear_screen]
+when = rear_screen_zone(x, y, z, 0)
+material = glass
+
+[region side_windows]
+when = side_window_zone(x, y, z, 0)
+material = glass
+
+[region window_seals]           # joints noirs autour des vitres (et montants de pare-brise)
+when = windshield_zone(x, y, z, seal) or rear_screen_zone(x, y, z, seal) or side_window_zone(x, y, z, seal)
+material = trim
+
+[region cowl]                   # baie noire au pied du pare-brise
+when = x > 0.45 and y < sill and y > cabin_mid(x) + 0.5 * cabin_half_height(x)
+material = trim
+
+[surface cabin_lining]          # garniture sombre à l'intérieur du pavillon
+u = 0 pi 120
+v = 0 2*pi 100
+wrap_v = yes
+let px = cabin_center - cabin_half_length * cos(u)
+let q = squircle(cos(v), sin(v), cabin_power)
+let py = cabin_mid(px) + (cabin_half_height(px) - 0.015) * q * sin(v)
+x = cabin_center + (px - cabin_center) * 0.99
+y = py
+z = cabin_half_width(px) * (1 - cabin_taper * cabin_lean(px, py)) * q * cos(v) * 0.98
+material = interior
+regions = lining_windows
+
+[region lining_windows]
+when = windshield_zone(x, y, z, 0.008) or rear_screen_zone(x, y, z, 0.008) or side_window_zone(x, y, z, 0.008)
+material = hole
+
+[surface wiper]                 # deux essuie-glaces posés au bas du pare-brise
+repeat = k 2
+u = 0 1 24
+v = 0 2*pi 8
+wrap_v = yes
+let pz = -0.50 + 0.46 * u + 0.56 * k
+let px = 0.615 - 0.02 * u
+x = px + 0.007 * cos(v)
+y = cabin_surface_y(px, pz) + 0.011 + 0.006 * sin(v)
+z = pz
+material = dark
+
+# =====================================================================
+#  Roues : chaque pièce est décrite pour une roue posée en 0, l'axe le
+#  long de Z (z > 0 : côté extérieur), puis copiée aux quatre positions
+#  de la liste [copies wheels]. Dans les zones, x, y, z sont mesurés
+#  par rapport à la roue.
+# =====================================================================
+
+[copies wheels]                 # x y z  angle  [mirror]
+front_axle hub_height track steer
+front_axle hub_height -track steer mirror
+rear_axle hub_height track
+rear_axle hub_height -track 0 mirror
+
+[surface tire]
+u = 0 2*pi 96                   # autour de la roue
+v = 0 2*pi 48                   # autour de la section du pneu
+wrap_u = yes
+wrap_v = yes
+let q = squircle(cos(v), sin(v), 3.6)
+let rho = tire_mid + tire_half_height * q * cos(v)
+x = rho * cos(u)
+y = max(rho * sin(u), -hub_height)       # le bas du pneu s'aplatit sur le sol
+z = tire_half_width * q * sin(v)
+material = tire
+regions = tread_grooves
+copies = wheels
+
+[region tread_grooves]          # quatre rainures autour de la bande de roulement
+let az = abs(z)
+when = hypot(x, y) > wheel_radius - 0.012 and (abs(az - 0.030) < 0.006 or abs(az - 0.078) < 0.006)
+material = groove
+
+[surface rim_barrel]            # le tonneau de la jante, ouvert des deux côtés
+u = 0 2*pi 96
+v = -0.132 0.134 20
+wrap_u = yes
+x = rim_profile(v) * cos(u)
+y = rim_profile(v) * sin(u)
+z = v
+material = alloy
+copies = wheels
+
+[surface spoke]                 # 5 paires de branches qui s'écartent vers la jante
+repeat = k 10
+u = 0 1 12                      # du moyeu à la jante
+v = 0 2*pi 12                   # autour de la branche
+wrap_v = yes
+let a = 0.30 + 2 * pi * floor(k / 2) / 5 + (2 * mod(k, 2) - 1) * (0.05 + 0.17 * u)
+let r = mix(0.035, 0.232, u)
+let q = squircle(cos(v), sin(v), 3)
+let t = mix(0.016, 0.011, u) * q * cos(v)
+x = r * cos(a) - t * sin(a)
+y = r * sin(a) + t * cos(a)
+z = mix(0.070, 0.108, u * u) + 0.014 * q * sin(v)
+material = alloy
+copies = wheels
+
+[ellipsoid hub]
+center = 0 0 0.068
+radii = 0.060 0.060 0.022
+material = alloy
+copies = wheels
+
+[ellipsoid hub_cap]
+center = 0 0 0.088
+radii = 0.026 0.026 0.008
+material = chrome
+copies = wheels
+
+[cylinder wheel_nut]
+repeat = k 5
+from = 0.043*cos(2*pi*k/5) 0.043*sin(2*pi*k/5) 0.080
+to = 0.043*cos(2*pi*k/5) 0.043*sin(2*pi*k/5) 0.094
+radius = 0.007
+segments = 8
+material = chrome
+copies = wheels
+
+[cylinder brake_disc]
+from = 0 0 0.020
+to = 0 0 0.046
+radius = 0.180
+material = brake
+regions = disc_hat
+copies = wheels
+
+[region disc_hat]               # bol central du disque
+when = hypot(x, y) < 0.085
+material = dark
+
+[surface brake_caliper]         # étrier : un arc à cheval sur le disque
+u = 0 1 24
+v = 0 2*pi 16
+wrap_v = yes
+let angle = pi - 0.5 + u
+let ends = sqrt(clamp(12 * min(u, 1 - u), 0, 1))      # bouts arrondis
+let q = squircle(cos(v), sin(v), 4)
+let r = 0.165 + 0.040 * ends * q * cos(v)
+x = r * cos(angle)
+y = r * sin(angle)
+z = 0.036 + 0.034 * ends * q * sin(v)
+material = caliper
+copies = wheels
+
+# --- Passages de roue : un fond noir en cuvette derrière chaque roue,
+#     recoupé juste avant de traverser la carrosserie.
+
+[surface front_wheel_well]
+u = 0 2*pi 96
+v = 0 1 6                       # v < 0.2 : paroi du fond ; ensuite : le tour
+wrap_u = yes
+let t = clamp((v - 0.2) / 0.8, 0, 1)
+let r = if(v < 0.2, 0.37 * v / 0.2, mix(0.37, arch_radius + 0.02, t))
+x = r * cos(u)
+y = r * sin(u)
+z = mix(0.48, 0.99, t)
+material = dark
+regions = front_well_trim
+mirror = yes
+front_axle wheel_radius 0
+
+[region front_well_trim]        # ouvert sous le plancher, coupé au ras de l'aile
+when = y < -0.18 or z > body_side_z(x + front_axle, y + wheel_radius) - 0.012
+material = hole
+
+[surface rear_wheel_well]
+u = 0 2*pi 96
+v = 0 1 6
+wrap_u = yes
+let t = clamp((v - 0.2) / 0.8, 0, 1)
+let r = if(v < 0.2, 0.37 * v / 0.2, mix(0.37, arch_radius + 0.02, t))
+x = r * cos(u)
+y = r * sin(u)
+z = mix(0.48, 0.99, t)
+material = dark
+regions = rear_well_trim
+mirror = yes
+rear_axle wheel_radius 0
+
+[region rear_well_trim]
+when = y < -0.18 or z > body_side_z(x + rear_axle, y + wheel_radius) - 0.012
+material = hole
+
+# =====================================================================
+#  Intérieur et rétroviseurs
+#  [box]       min = x y z   max = x y z
+#  [ellipsoid] center = x y z   radii = rx ry rz
+#  [torus]     center, axis_u et axis_v (plan du tore), major_radius, minor_radius
+#  [cylinder]  from = x y z   to = x y z   radius
+# =====================================================================
+
+[box floor]
+min = -0.86 0.30 -0.64
+max = 0.72 0.32 0.64
+material = interior
+
+[box seat_wall]                 # paroi derrière les sièges
+min = -0.90 0.30 -0.58
+max = -0.86 1.00 0.58
+material = interior
+
+[box dashboard]
+min = 0.42 0.30 -0.60
+max = 0.72 0.82 0.60
+material = interior
+
+[ellipsoid instrument_hood]     # casquette des compteurs
+center = 0.47 0.83 -0.36
+radii = 0.11 0.045 0.17
+material = interior
+
+[box center_tunnel]
+min = -0.86 0.32 -0.10
+max = 0.42 0.60 0.10
+material = interior
+
+[box door_panel]
+min = -0.86 0.30 0.62
+max = 0.45 0.87 0.64
+material = interior
+mirror = yes
+
+[ellipsoid seat_cushion]
+center = -0.25 0.50 0.36
+radii = 0.27 0.09 0.22
+material = leather
+mirror = yes
+
+[ellipsoid seat_back]
+center = -0.62 0.78 0.36
+radii = 0.10 0.30 0.21
+material = leather
+mirror = yes
+
+[ellipsoid headrest]
+center = -0.68 1.03 0.36
+radii = 0.06 0.08 0.11
+material = leather
+mirror = yes
+
+[torus steering_wheel]          # volant à gauche, incliné vers le conducteur
+center = 0.36 0.80 -0.36
+axis_u = 0 0 1
+axis_v = 0.33 0.94 0
+major_radius = 0.17
+minor_radius = 0.017
+material = interior
+
+[ellipsoid steering_hub]
+center = 0.36 0.80 -0.36
+radii = 0.04 0.05 0.05
+material = interior
+
+[cylinder steering_spoke]
+from = 0.36 0.80 -0.52
+to = 0.36 0.80 -0.20
+radius = 0.012
+segments = 8
+material = interior
+
+[box inside_mirror]             # rétroviseur intérieur
+min = 0.14 1.070 -0.09
+max = 0.16 1.115 0.09
+material = dark
+
+[torus taillight_bezel]         # cerclage chromé des feux arrière
+center = -2.298 0.72 0.58
+axis_u = 0 1 0
+axis_v = 0 0 1
+major_radius = 0.088
+minor_radius = 0.010
+segments = 40
+tube_segments = 8
+material = chrome
+mirror = yes
+
+[cylinder exhaust_pipe]
+from = -2.20 0.49 0.22
+to = -2.335 0.49 0.22
+radius = 0.050
+segments = 32
+material = chrome
+regions = exhaust_bore
+mirror = yes
+
+[region exhaust_bore]           # l'intérieur du tuyau, noir
+when = x < -2.33 and hypot(y - 0.49, z - 0.22) < 0.042
+material = dark
+
+[cylinder mirror_stalk]         # bras qui relie la portière à la coque
+from = 0.53 0.84 0.78
+to = 0.50 0.925 0.90
+radius = 0.013
+segments = 12
+material = trim
+mirror = yes
+
+[surface mirror_shell]          # coque peinte, pointe vers l'avant
+u = 0 1 28                      # du nez (0) au miroir (1)
+v = 0 2*pi 40
+wrap_v = yes
+let q = squircle(cos(v), sin(v), mirror_power) * mirror_section(u)
+x = mirror_front - mirror_length * u
+y = mirror_y + mirror_half_height * q * sin(v) - 0.012 * (1 - u)
+z = mirror_z + mirror_half_width * q * cos(v)
+material = paint
+mirror = yes
+
+[surface mirror_face]           # le miroir et son cadre noir, tournés vers l'arrière
+u = 0 1 8                       # du centre au bord
+v = 0 2*pi 40
+wrap_v = yes
+let q = squircle(cos(v), sin(v), mirror_power) * u
+x = mirror_front - mirror_length
+y = mirror_y + mirror_half_height * q * sin(v)
+z = mirror_z + mirror_half_width * q * cos(v)
+material = mirror_glass
+regions = mirror_frame
+mirror = yes
+
+[region mirror_frame]
+when = mirror_edge(y, z) > 0.88
+material = trim

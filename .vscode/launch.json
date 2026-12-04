@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug raytraycing",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/raytraycing",
+      "args": ["data/scene.txt", "render.ppm", "480", "8"],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "lldb",
+      "preLaunchTask": "build (debug)"
+    }
+  ]
+}

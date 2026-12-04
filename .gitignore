@@ -1,0 +1,4 @@
+build/
+*.ppm
+.DS_Store
+render.png
