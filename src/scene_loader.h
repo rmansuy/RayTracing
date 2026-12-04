@@ -24,7 +24,7 @@
 inline const std::set<std::string> kKnownSectionTypes{
     "render", "camera", "sky",   "lighting", "variables", "curve", "function", "material",
     "region", "copies", "light", "plane", "box",      "ellipsoid", "torus", "cylinder", "surface",
-    "motion"};
+    "motion", "fog"};
 
 inline Material load_material(const Section& s, const std::shared_ptr<const expr::Library>& lib) {
     Material m;

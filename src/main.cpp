@@ -192,6 +192,40 @@ struct Lamp {
     Vec3 shift{0, 0, 0};  // distance covered while the picture is taken (motion blur)
 };
 
+// Fog ([fog] section): light is dimmed along every ray, and the fog itself glows with the
+// light it scatters (halos and beams of the lamps, glow of the sky).
+struct Fog {
+    bool on = false;
+    double density = 0;    // share of the light stopped per meter, at the height `base`
+    double height = 0;     // the fog thins by e^-1 every `height` meters upwards (0 = same everywhere)
+    double base = 0;
+    Color color{1, 1, 1};  // share of the stopped light that is scattered (the rest is absorbed)
+    double anisotropy = 0; // -1..1: how much the light keeps going forward when scattered (0 = every way)
+    double range = 1000;   // fog only up to this distance from the start of each ray
+    Color ambient{0, 0, 0};// light coming from everywhere (sky) that the fog scatters
+
+    double density_at(double y) const { return height > 0 ? density * std::exp(-(y - base) / height) : density; }
+
+    // Integral of the density along the ray from `o`, unit direction `d`, over `distance` meters.
+    double optical_depth(const Point3& o, const Vec3& d, double distance) const {
+        distance = std::min(distance, range);
+        if (height <= 0) return density * distance;
+        const double k = d.y / height;
+        const double start = density_at(o.y);
+        if (std::abs(k * distance) < 1e-6) return start * distance;
+        return start * (1 - std::exp(-k * distance)) / k;
+    }
+    // Share of the light that gets through `distance` meters of fog.
+    double transmittance(const Point3& o, const Vec3& d, double distance) const {
+        return on ? std::exp(-optical_depth(o, d, distance)) : 1.0;
+    }
+    // Henyey-Greenstein phase function: share of the light scattered by an angle whose cosine is c.
+    double phase(double c) const {
+        const double g = anisotropy, denom = 1 + g * g - 2 * g * c;
+        return (1 - g * g) / (4 * kPi * denom * std::sqrt(denom));
+    }
+};
+
 // Everything the renderer needs besides the camera.
 struct World {
     Scene objects;
@@ -211,6 +245,7 @@ struct World {
     double bounce_limit; // brightest light a bounce can bring (avoids isolated white dots)
     Color fill;          // light assumed to come from everywhere once the bounces are used up
     std::vector<Lamp> lamps;
+    Fog fog;
 };
 
 // A ray's place in the chain of rays that started at the camera.
@@ -295,7 +330,8 @@ Color shade_matte(const World& world, const Hit& hit, const Material& m, const V
         random_in_unit_disc(rng, dx, dy);  // aim at a random point of the sun's disc
         const Vec3 towards_sun =
             unit_vector(world.sun_dir + world.sun_radius * (dx * world.sun_u + dy * world.sun_v));
-        const Color sun = world.sun_light * visibility(world, origin, towards_sun, time);
+        const Color sun = (world.sun_light * world.fog.transmittance(origin, towards_sun, kInfinity)) *
+                          visibility(world, origin, towards_sun, time);
         if (brightest(sun) > 0) receive(world.sun_dir, facing_sun, sun);
     }
 
@@ -318,6 +354,7 @@ Color shade_matte(const World& world, const Hit& hit, const Material& m, const V
         }
         // Lamps too far or too weak to matter here are not tested for shadows.
         if (facing * share * brightest(lamp.power) * brightest(albedo) < 1e-4) continue;
+        share *= world.fog.transmittance(origin, towards, distance);
         const Color in = (share * lamp.power) * visibility(world, origin, towards, time, distance - lamp.radius);
         if (brightest(in) > 0) receive(towards, facing, in);
     }
@@ -333,11 +370,13 @@ Color shade_matte(const World& world, const Hit& hit, const Material& m, const V
     return albedo * light + highlight;
 }
 
-Color trace(const World& world, const Ray& r, const Path& path, Rng& rng) {
+// Color seen along the ray, without the fog; `distance` receives the distance to what was hit.
+Color trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, double& distance) {
     const Vec3 dir = unit_vector(r.direction);
     const bool sharp = path.bounces == 0;  // nothing matte between the camera and this ray
 
     auto hit = closest_hit(world, r);
+    distance = hit ? hit->t * r.direction.length() : kInfinity;
     if (!hit) return sky_color(world, dir, sharp);
 
     const Material& m = *hit->material;
@@ -398,6 +437,64 @@ Color trace(const World& world, const Ray& r, const Path& path, Rng& rng) {
         }
     }
     return {0, 0, 0};
+}
+
+// Light scattered towards the ray's origin by the fog lying over its first `distance`
+// meters. Lamps: one point per lamp, chosen near the lamp (equiangular sampling),
+// which keeps the halos smooth. Sun: one point chosen evenly along the ray.
+Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double distance, bool with_lights, Rng& rng) {
+    const Fog& fog = world.fog;
+    const double length = std::min(distance, fog.range);
+    if (length <= 0) return {0, 0, 0};
+    const double transmitted = std::exp(-fog.optical_depth(r.origin, dir, length));
+    Color glow = (1 - transmitted) * fog.color * fog.ambient;
+    if (!with_lights) return glow;
+
+    for (const Lamp& lamp : world.lamps) {
+        const Point3 center = lamp.position + r.time * lamp.shift;
+        const double along = dot(center - r.origin, dir);
+        const double away = std::max((r.origin + along * dir - center).length(), lamp.radius);
+        const double a0 = std::atan2(-along, away), a1 = std::atan2(length - along, away);
+        if (a1 - a0 < 1e-9) continue;
+        const double t = along + away * std::tan(a0 + (a1 - a0) * random_double(rng));
+        const Point3 p = r.origin + t * dir;
+        const Vec3 to_lamp = center - p;
+        const double d = to_lamp.length();
+        if (d < 1e-6) continue;
+        const Vec3 towards = to_lamp / d;
+        double share = 1;
+        if (lamp.spot) {
+            const double c = dot(-towards, lamp.direction);
+            if (c <= lamp.cos_outer) continue;
+            if (c < lamp.cos_inner) {
+                const double s = (c - lamp.cos_outer) / (lamp.cos_inner - lamp.cos_outer);
+                share = s * s * (3 - 2 * s);
+            }
+        }
+        // light at p / pdf of p: the 1/d^2 of the lamp cancels against the sampling.
+        share *= fog.density_at(p.y) * fog.phase(dot(-towards, dir)) * (a1 - a0) / away *
+                 std::exp(-fog.optical_depth(r.origin, dir, t) - fog.optical_depth(p, towards, d));
+        if (share * brightest(lamp.power) < 1e-5) continue;
+        glow += (share * fog.color * lamp.power) * visibility(world, p, towards, r.time, d - lamp.radius);
+    }
+
+    if (brightest(world.sun_light) > 0) {
+        const double t = length * random_double(rng);
+        const Point3 p = r.origin + t * dir;
+        const double share = fog.density_at(p.y) * fog.phase(dot(world.sun_dir, dir)) * length *
+                             std::exp(-fog.optical_depth(r.origin, dir, t) - fog.optical_depth(p, world.sun_dir, kInfinity));
+        if (share > 1e-6) glow += (share * fog.color * world.sun_light) * visibility(world, p, world.sun_dir, r.time);
+    }
+    return glow;
+}
+
+Color trace(const World& world, const Ray& r, const Path& path, Rng& rng) {
+    double distance;
+    const Color seen = trace_clear(world, r, path, rng, distance);
+    if (!world.fog.on) return seen;
+    const Vec3 dir = unit_vector(r.direction);
+    const double through = std::exp(-world.fog.optical_depth(r.origin, dir, distance));
+    return through * seen + fog_glow(world, r, dir, distance, path.bounces == 0, rng);
 }
 
 // Gaussian blur of an image (any pixel type that can be added and scaled).
@@ -605,6 +702,24 @@ int render(int argc, char* argv[]) {
         world.bounce_limit = s.number("bounce_limit", 4.0);
     }
     world.lamps = load_lamps(config);
+    if (const auto fogs = config.all("fog"); !fogs.empty()) {
+        const Section& s = *fogs.back();
+        Fog& fog = world.fog;
+        fog.on = true;
+        fog.density = s.number("density");
+        fog.height = s.number("height", 0.0);
+        fog.base = s.number("base", 0.0);
+        fog.color = s.has("color") ? s.vec3("color") : Color{1, 1, 1};
+        fog.anisotropy = s.number("anisotropy", 0.0);
+        fog.range = s.number("range", 1000.0);
+        // By default the fog is lit by the average light of the sky.
+        fog.ambient = s.has("ambient") ? s.vec3("ambient") : 2.0 * world.fill;
+        if (fog.density < 0) throw ConfigError(s.where_of("density") + " 'density' cannot be negative");
+        if (fog.height < 0) throw ConfigError(s.where_of("height") + " 'height' cannot be negative");
+        if (!(fog.anisotropy > -1 && fog.anisotropy < 1))
+            throw ConfigError(s.where_of("anisotropy") + " 'anisotropy' must be between -1 and 1 (excluded)");
+        if (fog.range <= 0) throw ConfigError(s.where_of("range") + " 'range' must be positive");
+    }
 
     // Camera: placed at look_from, aimed at look_at, vertical field of view in degrees.
     // With an aperture, only what lies at the focus distance is perfectly sharp.

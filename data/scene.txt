@@ -121,6 +121,13 @@ sun_softness = 0.5      # flou du bord des ombres (rayon de la lune en degrés)
 bounces = 2             # rebonds de lumière suivis entre surfaces mates (ciel, sol, voiture)
 bounce_limit = 2        # plafond des reflets flous et des rebonds : évite les points blancs isolés
 
+[fog]                   # brouillard (facultatif : supprimer la section pour un air limpide)
+density = 0.02          # part de la lumière arrêtée par mètre, au niveau du sol
+height = 4              # le brouillard s'éclaircit en montant (divisé par e tous les 4 m) ; 0 = partout pareil
+color = 0.85 0.86 0.90  # part de la lumière renvoyée par le brouillard (le reste est absorbé)
+anisotropy = 0.75       # 0 = la lumière repart dans tous les sens ; vers 1 = surtout vers l'avant (halos)
+range = 400             # distance maximale suivie dans le brouillard (mètres)
+
 # =====================================================================
 #  Matériaux
 #  type = diffuse | metal | glass | thin_glass | paint | light

@@ -65,6 +65,7 @@ Pour connaître la valeur d'une formule écrite avec les noms de la scène :
 - **Matériaux** : mat, métal, verre épais, vitre fine, peinture vernie (avec paillettes métallisées), lumière. Chaque matériau peut avoir une texture et un relief (*bump*) donnés par formule.
 - **Zones** (*regions*) : une formule change le matériau d'une partie d'un objet ou y perce un trou (vitres, prises d'air, lignes de la route, flaques).
 - **Lumière** : soleil ou lune avec ombres douces, ciel par formules ou par photo HDR équirectangulaire, lampes et projecteurs (phares, lampadaires), rebonds de lumière entre surfaces.
+- **Brouillard** : la lumière est atténuée le long des rayons, avec une densité qui peut diminuer en altitude, et le brouillard s'éclaire des lampes (halos, cônes de lumière), de la lune et du ciel.
 - **Caméra** : profondeur de champ, et flou de mouvement : les objets peuvent glisser (`shift`) ou tourner (`spin`) pendant la pose.
 - **Image** : exposition, halo autour des lumières (*bloom*), effet « photo HDR » (contraste local, saturation), courbe de réponse type film.
 - **Rendu** : parallèle sur tous les cœurs, et identique d'une exécution à l'autre (graine aléatoire fixe par ligne).
