@@ -1,9 +1,9 @@
 # =====================================================================
-#  Raytraycing : description complète de la scène (version de nuit)
+#  RayTracing : description complète de la scène (version de nuit)
 # =====================================================================
 #
 #  La même scène de jour, avec le ciel photographié, est dans scene_jour.txt :
-#    ./build/raytraycing data/scene_jour.txt render.ppm
+#    ./build/raytracing data/scene_jour.txt render.ppm
 #
 #  Tout ce qui est dessiné est décrit ici : voiture, décor, ciel, lumière.
 #  Le programme ne contient que le moteur (calcul des rayons, matériaux)
@@ -58,7 +58,7 @@
 #  Une clé mal orthographiée est signalée au lancement (warning), une
 #  erreur indique le numéro de ligne.
 #  Pour connaître la valeur d'une formule :
-#    ./build/raytraycing data/scene.txt --eval "body_half_width(1.2)"
+#    ./build/raytracing data/scene.txt --eval "body_half_width(1.2)"
 
 # =====================================================================
 #  Rendu et caméra

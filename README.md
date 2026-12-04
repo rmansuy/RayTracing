@@ -1,4 +1,4 @@
-# Raytraycing
+# RayTracing
 
 Un moteur de lancer de rayons (*ray tracing*) écrit en C++20, sans dépendance, qui dessine une voiture de sport sur une piste mouillée, de nuit.
 
@@ -24,7 +24,7 @@ sips -s format png render.ppm --out render.png
 
 | Commande       | Effet                                                             |
 |----------------|-------------------------------------------------------------------|
-| `make release` | compile en mode optimisé (`build/raytraycing`)                    |
+| `make release` | compile en mode optimisé (`build/raytracing`)                    |
 | `make debug`   | compile avec les contrôles mémoire (AddressSanitizer, UBSan)      |
 | `make run`     | compile puis rend `data/scene.txt` dans `render.ppm`              |
 | `make clean`   | supprime `build/`, `render.ppm` et `render.png`                   |
@@ -32,19 +32,19 @@ sips -s format png render.ppm --out render.png
 ### Ligne de commande
 
 ```bash
-./build/raytraycing [scene.txt] [sortie.ppm] [largeur] [rayons_par_pixel]
+./build/raytracing [scene.txt] [sortie.ppm] [largeur] [rayons_par_pixel]
 ```
 
 La largeur et le nombre de rayons par pixel remplacent ceux du fichier, en gardant ses proportions. C'est pratique pour un aperçu rapide :
 
 ```bash
-./build/raytraycing data/scene.txt apercu.ppm 640 16
+./build/raytracing data/scene.txt apercu.ppm 640 16
 ```
 
 Pour connaître la valeur d'une formule écrite avec les noms de la scène :
 
 ```bash
-./build/raytraycing data/scene.txt --eval "body_half_width(1.2)"
+./build/raytracing data/scene.txt --eval "body_half_width(1.2)"
 ```
 
 ## Les scènes
@@ -56,7 +56,7 @@ Pour connaître la valeur d'une formule écrite avec les noms de la scène :
 | `data/sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | photo du ciel (Poly Haven, licence CC0)                           |
 
 ```bash
-./build/raytraycing data/scene_jour.txt jour.ppm
+./build/raytracing data/scene_jour.txt jour.ppm
 ```
 
 ## Ce que fait le moteur

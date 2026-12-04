@@ -1,7 +1,7 @@
 CXX      := clang++
 CXXFLAGS ?= -std=c++20 -Wall -Wextra -Wpedantic
 BUILD    := build
-TARGET   := $(BUILD)/raytraycing
+TARGET   := $(BUILD)/raytracing
 SRCS     := $(wildcard src/*.cpp)
 HDRS     := $(wildcard src/*.h)
 

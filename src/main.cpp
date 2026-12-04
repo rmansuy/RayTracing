@@ -1,10 +1,10 @@
-// Raytraycing — small ray tracer.
+// RayTracing — small ray tracer.
 // Reads a scene description (data/scene.txt by default), renders it and writes the
 // image as a PPM file.
 //
-// Usage: raytraycing [scene.txt] [output.ppm] [width] [samples_per_pixel]
+// Usage: raytracing [scene.txt] [output.ppm] [width] [samples_per_pixel]
 //        (width and samples, when given, override the values of the scene file)
-//        raytraycing scene.txt --eval "formula" ...
+//        raytracing scene.txt --eval "formula" ...
 //        (prints the value of formulas written with the names of the scene file)
 
 #include <algorithm>

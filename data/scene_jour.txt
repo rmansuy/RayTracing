@@ -1,5 +1,5 @@
 # =====================================================================
-#  Raytraycing : description complète de la scène
+#  RayTracing : description complète de la scène
 # =====================================================================
 #
 #  Tout ce qui est dessiné est décrit ici : voiture, décor, ciel, lumière.
@@ -47,7 +47,7 @@
 #  Une clé mal orthographiée est signalée au lancement (warning), une
 #  erreur indique le numéro de ligne.
 #  Pour connaître la valeur d'une formule :
-#    ./build/raytraycing data/scene.txt --eval "body_half_width(1.2)"
+#    ./build/raytracing data/scene.txt --eval "body_half_width(1.2)"
 
 # =====================================================================
 #  Rendu et caméra

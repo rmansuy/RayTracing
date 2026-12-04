@@ -2,10 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Debug raytraycing",
+      "name": "Debug raytracing",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/build/raytraycing",
+      "program": "${workspaceFolder}/build/raytracing",
       "args": ["data/scene.txt", "render.ppm", "480", "8"],
       "cwd": "${workspaceFolder}",
       "MIMode": "lldb",
