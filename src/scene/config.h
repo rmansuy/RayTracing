@@ -26,8 +26,8 @@
 #include <utility>
 #include <vector>
 
-#include "expr.h"
-#include "vec3.h"
+#include "scene/expr.h"
+#include "core/vec3.h"
 
 class Section {
 public:

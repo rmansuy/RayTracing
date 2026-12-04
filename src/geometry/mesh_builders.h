@@ -10,7 +10,7 @@
 #include <numbers>
 #include <vector>
 
-#include "mesh.h"
+#include "geometry/mesh.h"
 
 // Where a copy of an object goes: mirrored (z -> -z) if asked, then turned around the
 // vertical axis, then moved.

@@ -14,11 +14,11 @@
 #include <string>
 #include <vector>
 
-#include "config.h"
-#include "expr.h"
-#include "material.h"
-#include "mesh.h"
-#include "mesh_builders.h"
+#include "scene/config.h"
+#include "scene/expr.h"
+#include "geometry/material.h"
+#include "geometry/mesh.h"
+#include "geometry/mesh_builders.h"
 
 // Section types understood by the program (others are reported as warnings).
 inline const std::set<std::string> kKnownSectionTypes{

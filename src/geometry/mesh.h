@@ -7,9 +7,9 @@
 #include <optional>
 #include <vector>
 
-#include "material.h"
-#include "ray.h"
-#include "shapes.h"
+#include "geometry/material.h"
+#include "core/ray.h"
+#include "geometry/shapes.h"
 
 // Axis-aligned bounding box, used by the BVH.
 struct AABB {

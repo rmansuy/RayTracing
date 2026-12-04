@@ -1,6 +1,6 @@
 # RayTracing
 
-A ray tracer written from scratch in C++20, with no dependencies, that renders a sports car on a wet track at night: street lamps in the fog, a driver at the wheel, motion blur and a photographic look.
+A ray tracer written from scratch in C++20, with no dependencies (only the unit tests use Catch2, bundled in the repository), that renders a sports car on a wet track at night: street lamps in the fog, a driver at the wheel, motion blur and a photographic look.
 
 ![Night render: red sports car on a wet track, street lamps in the fog, motion blur](docs/night_render.jpg)
 
@@ -42,6 +42,8 @@ sips -s format png render.ppm --out render.png
 | `make release` | optimised build (`build/raytracing`)                              |
 | `make debug`   | build with memory and undefined-behaviour checks (ASan, UBSan)    |
 | `make run`     | build, then render `data/scene.txt` into `render.ppm`             |
+| `make test`    | build and run the unit tests                                      |
+| `make test-asan` | the same tests with the memory and undefined-behaviour checks   |
 | `make clean`   | delete `build/`, `render.ppm` and `render.png`                    |
 
 ### Command line
@@ -116,21 +118,37 @@ motion = wheel_spin
 
 A misspelled key triggers a warning at start-up, and every error reports its line number.
 
+## Unit tests
+
+The tests use [Catch2](https://github.com/catchorg/Catch2) v3, bundled as its two amalgamated files in `tests/third_party/catch2/`, so nothing needs installing:
+
+```bash
+make test
+```
+
+| File                       | What is tested                                                                 |
+|----------------------------|--------------------------------------------------------------------------------|
+| `tests/test_expr.cpp`      | formula language (precedence, built-ins, functions, curves, errors) and scene file reader |
+| `tests/test_geometry.cpp`  | ray-triangle hits, BVH against a brute-force search, shapes, placed copies, moving objects |
+| `tests/test_lighting.cpp`  | random sampling, Fresnel, refraction, lamp beams and cut-off, fog (against numerical integration), image filters, denoiser |
+
+Run one group with a tag, e.g. `./build/tests/run_tests "[fog]"`.
+
 ## Code layout
 
-| File                      | Role                                                           |
-|---------------------------|----------------------------------------------------------------|
-| `src/main.cpp`            | rendering: rays, lighting, sky, fog, camera, post-processing   |
-| `src/scene_loader.h`      | builds the scene from the file                                 |
-| `src/config.h`            | reads the scene file                                           |
-| `src/expr.h`              | formula language (parser, then a stack machine)                |
-| `src/mesh.h`              | triangle mesh and BVH                                          |
-| `src/mesh_builders.h`     | basic shapes turned into triangles                             |
-| `src/shapes.h`            | object interface, moving objects                               |
-| `src/material.h`          | materials                                                      |
-| `src/hdr_image.h`         | Radiance `.hdr` image reader                                   |
-| `src/vec3.h`, `src/ray.h` | vectors and rays                                               |
+The engine is header-only, grouped by layer; each layer only uses the ones above it.
+
+| Folder / file    | Role                                                                                   |
+|------------------|----------------------------------------------------------------------------------------|
+| `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling              |
+| `src/geometry/`  | materials, triangle mesh and BVH (`mesh.h`), basic shapes (`mesh_builders.h`), moving objects (`shapes.h`) |
+| `src/scene/`     | scene file reader (`config.h`), formula language (`expr.h`), HDR images, scene builder (`scene_loader.h`) |
+| `src/render/`    | sky, lamps, fog, world, camera, the path tracer itself (`integrator.h`) and the multithreaded loop (`renderer.h`) |
+| `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop.h` (the whole chain from light to picture), PPM output |
+| `src/main.cpp`   | command line: loads the scene, renders, develops and writes the image                  |
 
 ## Credits
 
 The sky photo *Kloofendal 48d Partly Cloudy (Pure Sky)* comes from [Poly Haven](https://polyhaven.com/) and is licensed CC0.
+
+[Catch2](https://github.com/catchorg/Catch2) is distributed under the Boost Software License 1.0 (see `tests/third_party/catch2/LICENSE.txt`).

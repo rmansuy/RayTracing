@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "expr.h"  // ConfigError
+#include "scene/expr.h"  // ConfigError
 
 struct HdrImage {
     int width = 0, height = 0;

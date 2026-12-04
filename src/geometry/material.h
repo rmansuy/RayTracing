@@ -2,7 +2,7 @@
 
 #include <functional>
 
-#include "vec3.h"
+#include "core/vec3.h"
 
 // Surface appearance of an object. The values come from the [material] sections
 // of the scene file.
