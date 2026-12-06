@@ -1,6 +1,6 @@
 // First step of the renderer on the graphics processor: for a few samples of every pixel
 // of a scene, the graphics processor makes the ray of the camera, finds the first
-// triangle it meets and what the surface is like there (gpu/first_hit.wgsl). The same is done here by walking the same
+// triangle it meets and what the surface is like there (gpu/scene.wgsl). The same is done here by walking the same
 // tables (src/gpu/tables.cpp), and the two are compared. Writes a picture of what the
 // graphics processor found: every surface in the plain color of its material, brighter
 // where its normal faces the camera.
@@ -21,6 +21,7 @@
 
 #include "core/color.h"
 #include "device.h"
+#include "scene_buffers.h"
 #include "gpu/tables.h"
 #include "image/ppm.h"
 #include "render/camera.h"
@@ -55,7 +56,7 @@ int run(int argc, char* argv[]) {
     std::size_t triangle_count = 0;
     const World world = build_world(config, triangle_count);
     const Camera camera(config.get("camera"), width, height);
-    const gpu::Tables tables = gpu::flatten(world.objects);
+    const gpu::Tables tables = gpu::flatten(world);
     gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
     const std::size_t pixels = static_cast<std::size_t>(width) * height;
 
@@ -65,7 +66,7 @@ int run(int argc, char* argv[]) {
                 height, samples, tables.triangles.size(), tables.nodes.size(), device->name.c_str(),
                 device->backend.c_str());
 
-    const std::string shader = gpu::read_shaders({"gpu/rng.wgsl", "gpu/formula.wgsl", "gpu/first_hit.wgsl"});
+    const std::string shader = gpu::read_shaders({"gpu/rng.wgsl", "gpu/formula.wgsl", "gpu/scene.wgsl", "gpu/hits.wgsl"});
     if (shader.empty()) return 1;
     const auto compile_start = std::chrono::steady_clock::now();
     const WGPUComputePipeline pipeline = gpu::make_pipeline(*device, shader);
@@ -75,15 +76,9 @@ int run(int argc, char* argv[]) {
     const std::uint64_t hit_bytes = pixels * sizeof(gpu::SurfaceHit);
     const WGPUBuffer hits_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, hit_bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, hit_bytes);
-    const WGPUBindGroup group =
-        gpu::bind(*device, pipeline,
-                  {view_buffer, gpu::make_table(*device, tables.nodes), gpu::make_table(*device, tables.triangles),
-                   gpu::make_table(*device, tables.parts), hits_buffer, gpu::make_table(*device, tables.code),
-                   gpu::make_table(*device, tables.programs), gpu::make_table(*device, tables.regions),
-                   gpu::make_table(*device, tables.surfaces), gpu::make_table(*device, tables.surface_regions),
-                   gpu::make_table(*device, tables.curves), gpu::make_table(*device, tables.curve_points),
-                   gpu::make_table(*device, tables.images), gpu::make_table(*device, tables.pixels),
-                   gpu::make_table(*device, tables.corners), gpu::make_table(*device, tables.materials)});
+    std::vector<gpu::Bound> buffers = gpu::scene_buffers(*device, tables, view_buffer);
+    buffers.push_back({gpu::kHitsBinding, hits_buffer});
+    const WGPUBindGroup group = gpu::bind(*device, pipeline, buffers);
     if (gpu::failed || !group) return 1;
 
     const auto groups_x = static_cast<std::uint32_t>((width + 7) / 8), groups_y = static_cast<std::uint32_t>((height + 7) / 8);

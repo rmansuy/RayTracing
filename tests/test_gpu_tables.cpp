@@ -7,12 +7,14 @@
 #include <cstdint>
 #include <utility>
 
+#include "core/color.h"
 #include "core/sampling.h"
 #include "geometry/mesh_builders.h"
 #include "geometry/objects.h"
 #include "gpu/tables.h"
 #include "helpers.h"
 #include "render/camera.h"
+#include "render/integrator.h"
 #include "render/world.h"
 
 using Catch::Matchers::WithinAbs;
@@ -316,4 +318,72 @@ TEST_CASE("The surface found by walking the tables is the one of the engine", "[
     CHECK(on_relief > 1000);
     CHECK(on_moving > 1000);
     CHECK(differ < count / 200);
+}
+
+TEST_CASE("The direct light found by walking the tables is the light of the engine", "[gpu][light]") {
+    // Matte surfaces only and no bounces: the engine then sees nothing but the light of
+    // the sun and of the lamps, with their shadows. Above, out of sight, a tinted pane.
+    const std::string scene =
+        "[render]\nmax_depth = 8\nepsilon = 0.0001\n"
+        "[camera]\nlook_from = 0 1.5 6\nlook_at = 0 0 0\nup = 0 1 0\nfov = 40\naperture = 0.05\nfocus_distance = 6\n"
+        "[sky]\nred = 0\ngreen = 0\nblue = 0\nsun_direction = 0.3 1 0.4\nsun_color = 1 0.9 0.8\nsun_glow = 0\nsun_size = 3000\n"
+        "[lighting]\nsun = 2\nsun_softness = 1.5\nbounces = 0\n"
+        "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
+        "[material shiny]\ntype = diffuse\ncolor = 0.7 0.2 0.2\ntexture = 0.6 + 0.4 * noise(5 * x, 5 * y, 5 * z)\n"
+        "specular = 0.5\nspecular_power = 30\nflakes = 0.8\nflake_size = 0.01\nflake_color = 1 0.9 0.6\n"
+        "bump = 0.004 * noise(9 * x, 9 * y, 9 * z)\nbump_step = 0.001\n"
+        "[material varnished]\ntype = diffuse\ncolor = 0.2 0.5 0.3\nspecular = 0.3\n"
+        "[material tint]\ntype = thin_glass\ncolor = 0.9 0.5 0.4\n"
+        "[material glow]\ntype = light\ncolor = 3 2 1\n"
+        "[motion slide]\nshift = 0.5 0 0\nspin = 25\naxis = 0 1 0\n"
+        "[plane floor]\ny = -1\nhalf_size = 12\nmaterial = white\n"
+        "[ellipsoid ball]\ncenter = -1.2 0 0\nradii = 1 1 1\nmaterial = shiny\n"
+        "[box crate]\nmin = 0.6 -1 -0.6\nmax = 1.8 0.2 0.6\nmaterial = varnished\nmotion = slide\n"
+        "[box pane]\nmin = -0.8 4 -1\nmax = 2.5 4.05 2\nmaterial = tint\n"
+        "[ellipsoid bulb]\ncenter = 0.2 -0.8 1.5\nradii = 0.15 0.15 0.15\nmaterial = glow\n"
+        "[cylinder ghost]\nfrom = 0 -1 1\nto = 0 3 1\nradius = 0.2\nmaterial = white\nshadow = no\n"
+        "[light spot]\nposition = 3 2.5 2\ndirection = -1 -1 -0.6\ncone = 25\ncone_softness = 6\nintensity = 30\n"
+        "color = 0.6 0.8 1\nradius = 0.1\ncut_above = -20\ncut_softness = 4\n"
+        "[light bulb]\nposition = -2.5 1.5 2.5\nintensity = 6\ncolor = 1 1 0.8\nradius = 0.05\nmotion = drift\n"
+        "[motion drift]\nshift = 0 0.3 0\n";
+    const int width = 96, height = 64, samples = 4;
+    const Config config = load_text(scene);
+    std::size_t triangles = 0;
+    const World world = build_world(config, triangles);
+    const Camera camera(config.get("camera"), width, height);
+    const gpu::Tables tables = gpu::flatten(world);
+    REQUIRE(tables.lamps.size() == 2);
+    REQUIRE(tables.lighting.part_count == tables.parts.size());
+    gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
+
+    int lit = 0, differ = 0, glowing = 0;
+    Color engine_sum{0, 0, 0}, tables_sum{0, 0, 0};
+    for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(samples); ++s) {
+        view.sample = s;
+        for (std::uint32_t j = 0; j < static_cast<std::uint32_t>(height); ++j) {
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); ++i) {
+                // What the renderer does for this sample of this pixel.
+                Rng rng{s, std::uint64_t{j} * width + i};
+                const double du = (s % 2 + random_double(rng)) / 2, dv = (s / 2 + random_double(rng)) / 2;
+                Ray ray = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
+                ray.time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;
+                const Color expected = trace(world, ray, Path{}, rng);
+
+                Rng flat_rng{0};
+                const gpu::Ray flat = gpu::camera_ray(view, i, j, flat_rng);
+                const gpu::Light found = gpu::direct_light(tables, flat, flat_rng);
+                const Color got{found.color[0], found.color[1], found.color[2]};
+                engine_sum += expected;
+                tables_sum += got;
+                if (brightest(expected) > 0.01) ++lit;
+                if (expected.x == 3 && expected.y == 2) ++glowing;
+                if ((got - expected).length() > 0.002 + 0.01 * expected.length()) ++differ;
+            }
+        }
+    }
+    const int rays = width * height * samples;
+    CHECK(lit > rays / 3);
+    CHECK(glowing > 20);
+    CHECK(differ < rays / 100);  // edges of the objects and of the shadows
+    for (int k = 0; k < 3; ++k) CHECK_THAT(tables_sum[k] / engine_sum[k], WithinAbs(1, 0.005));
 }

@@ -143,14 +143,20 @@ WGPUBuffer make_table(const Device& d, const std::vector<T>& rows) {
     return make_buffer(d, WGPUBufferUsage_Storage, rows.size() * sizeof(T), rows.data());
 }
 
-// Gives the pipeline its buffers, in the order of their binding numbers.
-inline WGPUBindGroup bind(const Device& d, WGPUComputePipeline pipeline, std::initializer_list<WGPUBuffer> buffers) {
+// A buffer and the binding number the shader knows it by.
+struct Bound {
+    std::uint32_t binding;
+    WGPUBuffer buffer;
+};
+
+// Gives the pipeline its buffers. Only the ones its shader really uses may be given.
+inline WGPUBindGroup bind(const Device& d, WGPUComputePipeline pipeline, const std::vector<Bound>& buffers) {
     std::vector<WGPUBindGroupEntry> entries;
-    for (const WGPUBuffer buffer : buffers) {
+    for (const Bound& bound : buffers) {
         WGPUBindGroupEntry entry = {};
-        entry.binding = static_cast<std::uint32_t>(entries.size());
-        entry.buffer = buffer;
-        entry.size = wgpuBufferGetSize(buffer);
+        entry.binding = bound.binding;
+        entry.buffer = bound.buffer;
+        entry.size = wgpuBufferGetSize(bound.buffer);
         entries.push_back(entry);
     }
     WGPUBindGroupDescriptor wanted = {};

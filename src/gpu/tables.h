@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "geometry/objects.h"
+#include "core/sampling.h"
 #include "render/camera.h"
+#include "render/world.h"
 
 namespace gpu {
 
@@ -47,13 +49,57 @@ struct Corners {
     std::uint32_t unused2 = 0;
 };
 
-// A material (see Material); only what the graphics processor uses so far.
+// A material (see Material). Formulas and pictures are named by their number in the
+// tables, kNothing where the material has none.
 struct Material {
     float albedo[3];
     std::uint32_t type;  // Material::Type
-    std::uint32_t bump;  // formula of the relief, or kNothing
+    std::uint32_t bump;  // formula of the relief
     float bump_step;
-    std::uint32_t unused[2] = {0, 0};
+    std::uint32_t texture;   // formula that multiplies the color
+    std::uint32_t photo;     // picture laid on the object...
+    std::uint32_t photo_at;  // ...and the formula that says where to read it
+    float specular, specular_power;
+    float flakes;
+    float flake_color[3];
+    float flake_size;
+    float flake_spread, flake_power;
+    float shine, fresnel;
+    float roughness, ior;
+    float unused[2] = {0, 0};
+};
+
+// A lamp (see Lamp).
+struct Lamp {
+    float position[3];
+    float radius;
+    float power[3];
+    std::uint32_t spot;
+    float direction[3];
+    float cos_inner;
+    float shift[3];
+    float cos_outer;
+    std::uint32_t cut;
+    float cut_low, cut_high;
+    float unused = 0;
+};
+
+// The sun, the fog and the sizes of the tables that may be empty (see Sun, Fog).
+struct Lighting {
+    float sun_direction[3];
+    float sun_radius;
+    float sun_u[3];
+    std::uint32_t part_count;
+    float sun_v[3];
+    std::uint32_t lamp_count;
+    float sun_light[3];
+    std::uint32_t fog_on;
+    float fog_color[3];
+    float fog_density;
+    float fog_ambient[3];
+    float fog_height;
+    float fog_base, fog_anisotropy, fog_range;
+    float epsilon;  // keeps a ray from hitting again the surface it starts on
 };
 
 // Objects that stand still or move together (see Part and Motion).
@@ -98,7 +144,8 @@ struct Surface {
     std::uint32_t mirrored;
     std::uint32_t first, count;
     std::uint32_t fallback;
-    std::uint32_t unused[3] = {0, 0, 0};
+    std::uint32_t opaque;  // 1 if no region is a hole or lets the light through: shadows need no formula
+    std::uint32_t unused[2] = {0, 0};
 };
 
 // A curve: `count` points (position, value) from `first` on in the table of points.
@@ -121,6 +168,8 @@ struct Tables {
     std::vector<Part> parts;
     std::vector<Corners> corners;  // one for each triangle
     std::vector<Material> materials;
+    std::vector<Lamp> lamps;
+    Lighting lighting{};
     // Formulas and what they read.
     std::vector<Instr> code;
     std::vector<Program> programs;
@@ -176,20 +225,33 @@ struct SurfaceHit {
     float unused = 0;
     float normal[3];         // unit, facing against the ray, tilted by the relief of the material
     float unused2 = 0;
+    float local[3];          // the same point on the object at rest
+    float unused3 = 0;
+};
+
+// Light found along a ray.
+struct Light {
+    float color[3];
+    float met;  // 1 if the ray landed on a surface
 };
 
 // The shaders read these tables byte for byte.
 static_assert(sizeof(Node) == 32 && sizeof(Triangle) == 48 && sizeof(Part) == 64 && sizeof(View) == 112 &&
-              sizeof(FirstHit) == 24 && sizeof(SurfaceHit) == 48 && sizeof(Corners) == 48 &&
-              sizeof(Material) == 32 && sizeof(Instr) == 8 && sizeof(Program) == 16 && sizeof(Region) == 8 &&
+              sizeof(FirstHit) == 24 && sizeof(SurfaceHit) == 64 && sizeof(Light) == 16 && sizeof(Lamp) == 80 &&
+              sizeof(Lighting) == 112 && sizeof(Corners) == 48 &&
+              sizeof(Material) == 96 && sizeof(Instr) == 8 && sizeof(Program) == 16 && sizeof(Region) == 8 &&
               sizeof(Surface) == 48 && sizeof(CurveRange) == 8 && sizeof(ImageRange) == 16 && sizeof(Point2) == 8);
 
+// The objects alone (no lamps, no sun), then with all that lights them.
 Tables flatten(const Scene& scene);
+Tables flatten(const World& world);
 View make_view(const Camera& camera, int width, int height, int samples, double t_min);
 
 // The ray of a sample of a pixel: the same one the renderer traces (same random
 // numbers), in single precision.
 Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j);
+// The same, leaving in `rng` the random numbers that follow, for what the ray finds.
+Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j, Rng& rng);
 
 // Runs a formula on its table of values (at least expr::kMaxSlots of them, the first ones
 // holding the parameters), in single precision, exactly as the shader does.
@@ -205,5 +267,14 @@ FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min);
 // The same with what the surface is like there: where the ray lands, the normal (smoothed
 // between the corners of the triangle, tilted by the relief), the side that was hit.
 SurfaceHit surface_hit(const Tables& tables, const Ray& ray, float t_min);
+
+// Share of the light (per color) that gets through along the ray between t_min and
+// t_max: nothing behind something opaque, tinted by the glass that is crossed.
+void transmittance(const Tables& tables, const Ray& ray, float t_min, float t_max, float* through);
+
+// Light sent back along the ray by the first surface it meets, lit by the sun and the
+// lamps with their shadows: the matte part of the materials (diffuse, paint), exactly as
+// the engine computes it. Mirrors and glass are left black, the sky too; no bounces yet.
+Light direct_light(const Tables& tables, const Ray& ray, Rng& rng);
 
 }  // namespace gpu

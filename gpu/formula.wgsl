@@ -12,7 +12,7 @@ struct Region { program: u32, material: u32 }
 struct Surface {
     offset: vec3f, cos_yaw: f32,
     sin_yaw: f32, mirrored: u32, first: u32, count: u32,
-    fallback: u32,
+    fallback: u32, opaque: u32,
 }
 struct CurveRange { first: u32, count: u32 }
 struct ImageRange { first: u32, width: u32, height: u32, unused: u32 }

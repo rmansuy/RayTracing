@@ -45,7 +45,7 @@ int main() {
     const std::uint64_t bytes = std::uint64_t{count} * sizeof(std::uint32_t);
     const WGPUBuffer numbers = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, bytes);
-    gpu::run(*device, pipeline, gpu::bind(*device, pipeline, {numbers}), count / 4 / 64, 1, numbers, copy);
+    gpu::run(*device, pipeline, gpu::bind(*device, pipeline, {{0, numbers}}), count / 4 / 64, 1, numbers, copy);
     std::vector<std::uint32_t> found;
     if (!gpu::read_back(*device, copy, found)) return 1;
 

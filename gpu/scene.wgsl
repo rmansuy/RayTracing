@@ -1,7 +1,8 @@
-// For one sample of every pixel: the ray of the camera, the first triangle it meets and
-// what the surface is like there. Follows gpu::camera_ray, gpu::first_hit and
-// gpu::surface_hit (src/gpu/tables.cpp) step by step; the
-// tables are the ones of src/gpu/tables.h. Needs rng.wgsl and formula.wgsl before it.
+// The scene on the graphics processor: its tables (the ones of src/gpu/tables.h), the
+// rays of the camera, the first triangle a ray meets and what the surface is like there.
+// Follows gpu::camera_ray, gpu::first_hit and gpu::surface_hit (src/gpu/tables.cpp) step
+// by step. Needs rng.wgsl and formula.wgsl before it; the shader that comes after says
+// what is computed for each pixel.
 
 const LEAF = 0x80000000u;
 const NOTHING = 0xffffffffu;
@@ -32,15 +33,32 @@ struct SurfaceHit {
     t: f32, triangle: u32, material: u32, front: u32,
     point: vec3f,
     normal: vec3f,
+    local: vec3f,
 }
 struct Corners { n0: vec3f, smoothed: u32, n1: vec3f, unused: u32, n2: vec3f, unused2: u32 }
-struct Material { albedo: vec3f, kind: u32, bump: u32, bump_step: f32 }
+struct Material {
+    albedo: vec3f, kind: u32,
+    bump: u32, bump_step: f32, texture: u32, photo: u32,
+    photo_at: u32, specular: f32, specular_power: f32, flakes: f32,
+    flake_color: vec3f, flake_size: f32,
+    flake_spread: f32, flake_power: f32, shine: f32, fresnel: f32,
+    roughness: f32, ior: f32,
+}
+// The sun, the fog and the sizes of the tables that may be empty.
+struct Lighting {
+    sun_direction: vec3f, sun_radius: f32,
+    sun_u: vec3f, part_count: u32,
+    sun_v: vec3f, lamp_count: u32,
+    sun_light: vec3f, fog_on: u32,
+    fog_color: vec3f, fog_density: f32,
+    fog_ambient: vec3f, fog_height: f32,
+    fog_base: f32, fog_anisotropy: f32, fog_range: f32, epsilon: f32,
+}
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
 @group(0) @binding(3) var<storage, read> parts: array<Part>;
-@group(0) @binding(4) var<storage, read_write> hits: array<SurfaceHit>;
 @group(0) @binding(5) var<storage, read> code: array<Instr>;
 @group(0) @binding(6) var<storage, read> programs: array<Program>;
 @group(0) @binding(7) var<storage, read> regions: array<Region>;
@@ -52,11 +70,13 @@ struct Material { albedo: vec3f, kind: u32, bump: u32, bump_step: f32 }
 @group(0) @binding(13) var<storage, read> pixels: array<f32>;
 @group(0) @binding(14) var<storage, read> corners: array<Corners>;
 @group(0) @binding(15) var<storage, read> materials: array<Material>;
+@group(0) @binding(16) var<uniform> lighting: Lighting;
 
-fn camera_ray(i: u32, j: u32) -> Ray {
-    var rng = rng_start(view.sample, j * view.width + i);
-    var du = random_float(&rng);
-    var dv = random_float(&rng);
+// The ray of a sample of a pixel; `rng` is left with the random numbers that follow.
+fn camera_ray(i: u32, j: u32, rng: ptr<function, Rng>) -> Ray {
+    *rng = rng_start(view.sample, j * view.width + i);
+    var du = random_float(rng);
+    var dv = random_float(rng);
     if (view.sample < view.grid * view.grid) {
         du = (f32(view.sample % view.grid) + du) / f32(view.grid);
         dv = (f32(view.sample / view.grid) + dv) / f32(view.grid);
@@ -67,14 +87,14 @@ fn camera_ray(i: u32, j: u32) -> Ray {
         var x: f32;
         var y: f32;
         loop {
-            x = 2.0 * random_float(&rng) - 1.0;
-            y = 2.0 * random_float(&rng) - 1.0;
+            x = 2.0 * random_float(rng) - 1.0;
+            y = 2.0 * random_float(rng) - 1.0;
             if (x * x + y * y < 1.0) { break; }
         }
         origin = origin + view.lens_radius * (x * view.lens_u + y * view.lens_v);
     }
     // Each sample is taken at its own moment of the exposure, spread evenly.
-    let time = (f32(view.sample * 7919u % view.samples) + random_float(&rng)) / f32(view.samples) - 0.5;
+    let time = (f32(view.sample * 7919u % view.samples) + random_float(rng)) / f32(view.samples) - 0.5;
     return Ray(origin, target_point - origin, time);
 }
 
@@ -126,8 +146,7 @@ fn first_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> FirstHit 
     var best = FirstHit(FAR, NOTHING, 0.0, 0.0, NOTHING, 0u);
     var stack_node: array<u32, STACK_SIZE>;
     var stack_t: array<f32, STACK_SIZE>;
-    let part_count = arrayLength(&parts);
-    for (var p = 0u; p < part_count; p++) {
+    for (var p = 0u; p < lighting.part_count; p++) {
         let part = parts[p];
         if (part.root == NOTHING) { continue; }
         let rest = to_rest(p, ray);
@@ -220,10 +239,9 @@ fn bumped_normal(program: u32, e: f32, p: vec3f, n: vec3f, dir: vec3f, scratch: 
     return select(n, b, dot(b, dir) < 0.0);  // never tilted away from the viewer
 }
 
-fn surface_hit(ray: Ray, t_min: f32) -> SurfaceHit {
-    var scratch: Scratch;
-    let first = first_hit(ray, t_min, &scratch);
-    var hit = SurfaceHit(first.t, first.triangle, first.material, 0u, vec3f(0.0), vec3f(0.0));
+fn surface_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> SurfaceHit {
+    let first = first_hit(ray, t_min, scratch);
+    var hit = SurfaceHit(first.t, first.triangle, first.material, 0u, vec3f(0.0), vec3f(0.0), vec3f(0.0));
     if (first.triangle == NOTHING) { return hit; }
 
     let part = parts[first.part];
@@ -244,18 +262,13 @@ fn surface_hit(ray: Ray, t_min: f32) -> SurfaceHit {
     if (dot(rest.direction, n) >= 0.0) { n = facing; }
     let m = materials[first.material];
     if (m.bump != NOTHING) {
-        n = bumped_normal(m.bump, m.bump_step, rest.origin + first.t * rest.direction, n, unit(rest.direction), &scratch);
+        n = bumped_normal(m.bump, m.bump_step, rest.origin + first.t * rest.direction, n, unit(rest.direction), scratch);
     }
     // Back to the world, for a part that moves.
     if (part.moving != 0u && part.angle != 0.0) { n = turned(n, part.axis, part.angle * ray.time); }
     hit.front = u32(front);
+    hit.local = rest.origin + first.t * rest.direction;
     hit.point = ray.origin + first.t * ray.direction;
     hit.normal = n;
     return hit;
-}
-
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= view.width || id.y >= view.height) { return; }
-    hits[id.y * view.width + id.x] = surface_hit(camera_ray(id.x, id.y), view.t_min);
 }

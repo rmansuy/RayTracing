@@ -161,9 +161,10 @@ Nothing above needs it. The GPU programs use the [wgpu-native](https://github.co
 |---|---|
 | `make gpu-deps` | downloads the ready-made library for this machine into `third_party/wgpu` (about 14 MB) |
 | `make gpu-probe` | finds the graphics processor and checks a first computation on it: the random numbers of the renderer, compared with the processor's |
-| `make gpu-hits` | first steps of the renderer: the graphics processor makes the camera rays of the night scene, finds the first triangle each one meets, runs the formulas of the regions there (holes, material) and works out the surface (smoothed normal, relief of the material); the result is compared with the processor's and drawn in `gpu_hits.ppm` (plain color of the materials, no light yet) |
+| `make gpu-hits` | the graphics processor makes the camera rays of the night scene, finds the first triangle each one meets, runs the formulas of the regions there (holes, material) and works out the surface (smoothed normal, relief of the material); the result is compared with the processor's and drawn in `gpu_hits.ppm` (plain color of the materials) |
+| `make gpu-light` | first lit picture, `gpu_light.ppm`: the same, plus the light the sun and the lamps send on the matte surfaces, with their shadows, colors, textures and highlights. No reflections, glass, sky, bounces or glow of the fog yet. The first samples are compared with the processor's |
 
-How it is laid out: `src/gpu/` turns the scene into tables of plain numbers and walks them on the processor (no library needed, covered by the unit tests); `gpu/` holds the shaders (`.wgsl`) and the programs that run them, each shader following the processor's walk step by step so that the two can be compared ray by ray.
+How it is laid out: `src/gpu/` turns the scene into tables of plain numbers and walks them on the processor (no library needed, covered by the unit tests); `gpu/` holds the shaders (`.wgsl`) and the programs that run them, each shader following the processor's walk step by step so that the two can be compared ray by ray. For now the graphics processor is not faster than the processor on the lit picture: running the formulas of the scene one instruction at a time suits it badly.
 
 ## Code layout
 

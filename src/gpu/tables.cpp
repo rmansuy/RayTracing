@@ -91,6 +91,15 @@ std::uint32_t add_program(Tables& tables, const expr::Procedure& f) {
     return size_of(tables.programs) - 1;
 }
 
+// Material::Type, as the tables hold it.
+constexpr std::uint32_t kDiffuse = 0, kMetal = 1, kGlass = 2, kThinGlass = 3, kPaint = 4, kLight = 5;
+static_assert(static_cast<std::uint32_t>(::Material::Type::Diffuse) == kDiffuse &&
+              static_cast<std::uint32_t>(::Material::Type::Metal) == kMetal &&
+              static_cast<std::uint32_t>(::Material::Type::Glass) == kGlass &&
+              static_cast<std::uint32_t>(::Material::Type::ThinGlass) == kThinGlass &&
+              static_cast<std::uint32_t>(::Material::Type::Paint) == kPaint &&
+              static_cast<std::uint32_t>(::Material::Type::Light) == kLight);
+
 // ---- The machine of core/formula.h, in single precision ----
 
 // The shaders name the instructions and the builtins by their numbers.
@@ -302,6 +311,20 @@ Tables flatten(const Scene& scene) {
         flat.type = static_cast<std::uint32_t>(m.type);
         flat.bump = m.bump ? add_program(tables, m.bump) : kNothing;
         flat.bump_step = static_cast<float>(m.bump_step);
+        flat.texture = m.texture ? add_program(tables, m.texture) : kNothing;
+        flat.photo = m.photo >= 0 ? static_cast<std::uint32_t>(m.photo) : kNothing;
+        flat.photo_at = m.photo >= 0 ? add_program(tables, m.photo_at) : kNothing;
+        flat.specular = static_cast<float>(m.specular);
+        flat.specular_power = static_cast<float>(m.specular_power);
+        flat.flakes = static_cast<float>(m.flakes);
+        store(flat.flake_color, m.flake_color);
+        flat.flake_size = static_cast<float>(m.flake_size);
+        flat.flake_spread = static_cast<float>(m.flake_spread);
+        flat.flake_power = static_cast<float>(m.flake_power);
+        flat.shine = static_cast<float>(m.shine);
+        flat.fresnel = static_cast<float>(m.fresnel);
+        flat.roughness = static_cast<float>(m.roughness);
+        flat.ior = static_cast<float>(m.ior);
         tables.materials.push_back(flat);
     }
     for (const ::Region& region : scene.materials.regions)
@@ -322,8 +345,18 @@ Tables flatten(const Scene& scene) {
             surface.first = size_of(tables.surface_regions);
             surface.count = static_cast<std::uint32_t>(shader.count);
             surface.fallback = static_cast<std::uint32_t>(shader.fallback);
-            for (int k = shader.first; k < shader.first + shader.count; ++k)
-                tables.surface_regions.push_back(static_cast<std::uint32_t>(mesh.shader_regions()[static_cast<std::size_t>(k)]));
+            auto stops_light = [&](std::uint32_t material) {
+                if (material == kNothing) return false;
+                const std::uint32_t type = tables.materials[material].type;
+                return type != kGlass && type != kThinGlass && type != kLight;
+            };
+            bool opaque = stops_light(surface.fallback);
+            for (int k = shader.first; k < shader.first + shader.count; ++k) {
+                const auto region = static_cast<std::uint32_t>(mesh.shader_regions()[static_cast<std::size_t>(k)]);
+                tables.surface_regions.push_back(region);
+                opaque = opaque && stops_light(tables.regions[region].material);
+            }
+            surface.opaque = opaque ? 1 : 0;
             tables.surfaces.push_back(surface);
         }
 
@@ -371,6 +404,44 @@ Tables flatten(const Scene& scene) {
         }
         id_base += static_cast<std::uint32_t>(mesh.triangle_count());
     }
+    tables.lighting.part_count = size_of(tables.parts);
+    tables.lighting.epsilon = 0.001f;
+    return tables;
+}
+
+Tables flatten(const World& world) {
+    Tables tables = flatten(world.objects);
+    for (const ::Lamp& lamp : world.lamps) {
+        Lamp flat{};
+        store(flat.position, lamp.position);
+        flat.radius = static_cast<float>(lamp.radius);
+        store(flat.power, lamp.power);
+        flat.spot = lamp.spot ? 1 : 0;
+        store(flat.direction, lamp.direction);
+        flat.cos_inner = static_cast<float>(lamp.cos_inner);
+        flat.cos_outer = static_cast<float>(lamp.cos_outer);
+        store(flat.shift, lamp.shift);
+        flat.cut = lamp.cut ? 1 : 0;
+        flat.cut_low = static_cast<float>(lamp.cut_low);
+        flat.cut_high = static_cast<float>(lamp.cut_high);
+        tables.lamps.push_back(flat);
+    }
+    Lighting& l = tables.lighting;
+    store(l.sun_direction, world.sun.direction);
+    l.sun_radius = static_cast<float>(world.sun.radius);
+    store(l.sun_u, world.sun.u);
+    store(l.sun_v, world.sun.v);
+    store(l.sun_light, world.sun.light);
+    l.lamp_count = size_of(tables.lamps);
+    l.fog_on = world.fog.on ? 1 : 0;
+    store(l.fog_color, world.fog.color);
+    l.fog_density = static_cast<float>(world.fog.density);
+    store(l.fog_ambient, world.fog.ambient);
+    l.fog_height = static_cast<float>(world.fog.height);
+    l.fog_base = static_cast<float>(world.fog.base);
+    l.fog_anisotropy = static_cast<float>(world.fog.anisotropy);
+    l.fog_range = static_cast<float>(world.fog.range);
+    l.epsilon = static_cast<float>(world.settings.epsilon);
     return tables;
 }
 
@@ -393,7 +464,12 @@ View make_view(const Camera& camera, int width, int height, int samples, double 
 }
 
 Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j) {
-    Rng rng{view.sample, std::uint64_t{j} * view.width + i};
+    Rng rng{0};
+    return camera_ray(view, i, j, rng);
+}
+
+Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j, Rng& rng) {
+    rng = Rng{view.sample, std::uint64_t{j} * view.width + i};
     float du = random_float(rng), dv = random_float(rng);
     if (view.sample < view.grid * view.grid) {
         du = (static_cast<float>(view.sample % view.grid) + du) / static_cast<float>(view.grid);
@@ -553,9 +629,234 @@ SurfaceHit surface_hit(const Tables& tables, const Ray& ray, float t_min) {
     // Back to the world, for a part that moves.
     if (part.moving != 0 && part.angle != 0) n = turned(n, F3(part.axis), part.angle * ray.time);
     hit.front = front ? 1 : 0;
+    store(hit.local, origin + first.t * direction);
     store(hit.point, F3(ray.origin) + first.t * F3(ray.direction));
     store(hit.normal, n);
     return hit;
+}
+
+void transmittance(const Tables& tables, const Ray& ray, float t_min, float t_max, float* through) {
+    through[0] = through[1] = through[2] = 1;
+    for (std::uint32_t part_index = 0; part_index < tables.lighting.part_count; ++part_index) {
+        const Part& part = tables.parts[part_index];
+        if (part.root == kNothing || part.shadow == 0) continue;
+        F3 origin(ray.origin), direction(ray.direction);
+        to_rest(part, ray, origin, direction);
+        const F3 inv_dir{1 / direction.x, 1 / direction.y, 1 / direction.z};
+
+        // As Mesh::transmittance: every triangle on the way counts, in any order.
+        std::uint32_t stack[kStackSize];
+        int top = 0;
+        stack[top++] = part.root;
+        while (top > 0) {
+            const Node& node = tables.nodes[stack[--top]];
+            if (enters(node, origin, inv_dir, t_min, t_max) < 0) continue;
+            if ((node.b & kLeaf) == 0) {
+                stack[top++] = node.a;
+                stack[top++] = node.b;
+                continue;
+            }
+            const std::uint32_t end = node.a + (node.b & ~kLeaf);
+            for (std::uint32_t k = node.a; k < end; ++k) {
+                const Triangle& tri = tables.triangles[k];
+                const F3 p0(tri.p0);
+                const F3 e1 = F3(tri.p1) - p0, e2 = F3(tri.p2) - p0;
+                const F3 pvec = cross(direction, e2);
+                const float det = dot(e1, pvec);
+                if (std::fabs(det) < 1e-14f) continue;
+                const float inv_det = 1 / det;
+                const F3 tvec = origin - p0;
+                const float u = dot(tvec, pvec) * inv_det;
+                if (u < 0 || u > 1) continue;
+                const F3 qvec = cross(tvec, e1);
+                const float v = dot(direction, qvec) * inv_det;
+                if (v < 0 || u + v > 1) continue;
+                const float t = dot(e2, qvec) * inv_det;
+                if (!(t > t_min && t < t_max)) continue;
+                std::uint32_t material = tri.material;
+                if (tri.surface != kNothing) {
+                    // Whatever region the point is in, it stops the light: no formula to run.
+                    if (tables.surfaces[tri.surface].opaque != 0) {
+                        through[0] = through[1] = through[2] = 0;
+                        return;
+                    }
+                    float at[3];
+                    store(at, origin + t * direction);
+                    material = material_at(tables, tri.surface, at);
+                    if (material == kNothing) continue;
+                }
+                const Material& m = tables.materials[material];
+                // Glass and lights do not stop the light; glass tints it.
+                if (m.type != kGlass && m.type != kThinGlass && m.type != kLight) {
+                    through[0] = through[1] = through[2] = 0;
+                    return;
+                }
+                if (m.type != kLight) {
+                    through[0] *= m.albedo[0];
+                    through[1] *= m.albedo[1];
+                    through[2] *= m.albedo[2];
+                }
+            }
+        }
+        if (std::max({through[0], through[1], through[2]}) <= 0) return;
+    }
+}
+
+namespace {
+
+F3 operator*(const F3& a, const F3& b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
+float brightest(const F3& c) { return std::max({c.x, c.y, c.z}); }
+
+// Light let through from `from` towards a light (unit vector), up to `distance`.
+F3 visibility(const Tables& tables, const F3& from, const F3& towards, float time, float distance) {
+    Ray ray{};
+    store(ray.origin, from);
+    store(ray.direction, towards);
+    ray.time = time;
+    float through[3];
+    transmittance(tables, ray, tables.lighting.epsilon, distance, through);
+    return F3(through);
+}
+
+// Fog along `distance` meters from o in the unit direction d (as Fog).
+float fog_density_at(const Lighting& l, float y) {
+    return l.fog_height > 0 ? l.fog_density * std::exp(-(y - l.fog_base) / l.fog_height) : l.fog_density;
+}
+float fog_optical_depth(const Lighting& l, const F3& o, const F3& d, float distance) {
+    distance = std::min(distance, l.fog_range);
+    if (l.fog_height <= 0) return l.fog_density * distance;
+    const float k = d.y / l.fog_height;
+    const float start = fog_density_at(l, o.y);
+    if (std::fabs(k * distance) < 1e-6f) return start * distance;
+    return start * (1 - std::exp(-k * distance)) / k;
+}
+float fog_transmittance(const Lighting& l, const F3& o, const F3& d, float distance) {
+    return l.fog_on != 0 ? std::exp(-fog_optical_depth(l, o, d, distance)) : 1.0f;
+}
+
+// Share of the lamp's light sent in the direction `out` (as Lamp::beam).
+float beam(const Lamp& lamp, const F3& out) {
+    float share = 1;
+    if (lamp.spot != 0) {
+        const float c = dot(out, F3(lamp.direction));
+        if (c <= lamp.cos_outer) return 0;
+        if (c < lamp.cos_inner) {
+            const float s = (c - lamp.cos_outer) / (lamp.cos_inner - lamp.cos_outer);
+            share = s * s * (3 - 2 * s);
+        }
+    }
+    if (lamp.cut != 0) {
+        if (out.y >= lamp.cut_high) return 0;
+        if (out.y > lamp.cut_low) {
+            const float s = (lamp.cut_high - out.y) / (lamp.cut_high - lamp.cut_low);
+            share *= s * s * (3 - 2 * s);
+        }
+    }
+    return share;
+}
+
+// Color of the material at the point p of the object at rest (as Material::color_at).
+F3 color_at(const Tables& tables, const Material& m, const F3& p) {
+    float slots[expr::kMaxSlots];
+    F3 c(m.albedo);
+    if (m.texture != kNothing) c = relief(tables, m.texture, p, slots) * c;
+    if (m.photo != kNothing) {
+        relief(tables, m.photo_at, p, slots);
+        const float* at = slots + tables.programs[m.photo_at].results;
+        c = c * picture_at(tables, m.photo, at[0], at[1]);
+    }
+    return c;
+}
+
+// Direction of the metal flake found at the point p (one flake per small cube of space).
+F3 flake_normal(const Material& m, const F3& p, const F3& n) {
+    const auto ix = static_cast<std::int32_t>(std::floor(p.x / m.flake_size));
+    const auto iy = static_cast<std::int32_t>(std::floor(p.y / m.flake_size));
+    const auto iz = static_cast<std::int32_t>(std::floor(p.z / m.flake_size));
+    auto random = [&](std::int32_t salt) {
+        return static_cast<float>(lattice_hash(ix + salt, iy - salt, iz ^ salt)) * (2.0f / 4294967295.0f) - 1.0f;
+    };
+    return unit(n + m.flake_spread * F3{random(101), random(2003), random(30011)});
+}
+
+}  // namespace
+
+Light direct_light(const Tables& tables, const Ray& ray, Rng& rng) {
+    const Lighting& l = tables.lighting;
+    const SurfaceHit hit = surface_hit(tables, ray, l.epsilon);
+    if (hit.triangle == kNothing) return {{0, 0, 0}, 0};
+    const Material& m = tables.materials[hit.material];
+    Light out{{0, 0, 0}, 1};
+    if (m.type == kLight) {
+        store(out.color, F3(m.albedo));
+        return out;
+    }
+    if (m.type != kDiffuse && m.type != kPaint) return out;
+
+    const F3 dir = unit(F3(ray.direction)), n(hit.normal);
+    const F3 origin = F3(hit.point) + l.epsilon * n;
+    const F3 local(hit.local);
+    const F3 albedo = color_at(tables, m, local);
+    const float gain = brightest(albedo);
+    F3 light{0, 0, 0}, highlight{0, 0, 0};
+
+    // Light `in` arriving from the unit direction `towards`, already shadowed (as shade_diffuse).
+    auto receive = [&](const F3& towards, float facing, const F3& in) {
+        light = light + facing * in;
+        const F3 halfway = unit(towards - dir);
+        if (m.specular > 0)
+            highlight = highlight + (m.specular * std::pow(std::max(0.0f, dot(n, halfway)), m.specular_power)) * in;
+        if (m.flakes > 0) {
+            const float aligned = std::max(0.0f, dot(flake_normal(m, local, n), halfway));
+            highlight = highlight + (m.flakes * std::pow(aligned, m.flake_power)) * (F3(m.flake_color) * in);
+        }
+    };
+
+    // The sun and every lamp, as each_light of the engine (same random numbers).
+    const F3 sun_direction(l.sun_direction), sun_light(l.sun_light);
+    const float facing_sun = dot(n, sun_direction);
+    if (facing_sun > 0 && brightest(sun_light) > 0) {
+        float dx, dy;
+        do {
+            dx = 2 * random_float(rng) - 1;
+            dy = 2 * random_float(rng) - 1;
+        } while (dx * dx + dy * dy >= 1);
+        const F3 towards_sun = unit(sun_direction + l.sun_radius * (dx * F3(l.sun_u) + dy * F3(l.sun_v)));
+        const F3 sun = (fog_transmittance(l, origin, towards_sun, kFar) * sun_light) *
+                       visibility(tables, origin, towards_sun, ray.time, kFar);
+        if (brightest(sun) > 0) receive(sun_direction, facing_sun, sun);
+    }
+    for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
+        const Lamp& lamp = tables.lamps[k];
+        F3 ball{0, 0, 0};
+        do {
+            ball = {2 * random_float(rng) - 1, 2 * random_float(rng) - 1, 2 * random_float(rng) - 1};
+        } while (dot(ball, ball) >= 1);
+        const F3 to_lamp = F3(lamp.position) + ray.time * F3(lamp.shift) + lamp.radius * ball - origin;
+        const float distance = std::sqrt(dot(to_lamp, to_lamp));
+        if (distance < 1e-6f) continue;
+        const F3 towards = (1 / distance) * to_lamp;
+        const float facing = dot(n, towards);
+        if (facing <= 0) continue;
+        float share = beam(lamp, -1.0f * towards) / std::max(distance * distance, lamp.radius * lamp.radius);
+        if (share <= 0) continue;
+        // Lamps too far or too weak to matter here are not tested for shadows.
+        const F3 power(lamp.power);
+        if (facing * share * brightest(power) * gain < 1e-4f) continue;
+        share *= fog_transmittance(l, origin, towards, distance);
+        const F3 in = (share * power) * visibility(tables, origin, towards, ray.time, distance - lamp.radius);
+        if (brightest(in) > 0) receive(towards, facing, in);
+    }
+
+    F3 color = albedo * light + highlight;
+    if (m.type == kPaint) {
+        // The varnish keeps its share of the light for the reflection (not followed yet).
+        const float cos_theta = std::min(std::max(dot(-1.0f * dir, n), 0.0f), 1.0f);
+        const float kr = m.shine + m.fresnel * (1 - m.shine) * std::pow(1 - cos_theta, 5.0f);
+        color = (1 - kr) * color;
+    }
+    store(out.color, color);
+    return out;
 }
 
 }  // namespace gpu

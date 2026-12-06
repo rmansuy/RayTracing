@@ -17,7 +17,7 @@ DEBUG_OBJS   := $(call engine_objects,$(DEBUG_DIR)) $(DEBUG_DIR)/main.o
 RELEASE_FLAGS := $(WARNINGS) -O2 $(CXXFLAGS)
 DEBUG_FLAGS   := $(WARNINGS) -g -O0 -fsanitize=address,undefined $(CXXFLAGS)
 
-.PHONY: all release debug run clean test test-asan coverage gpu-deps gpu-probe gpu-hits
+.PHONY: all release debug run clean test test-asan coverage gpu-deps gpu-probe gpu-hits gpu-light
 
 all: release
 
@@ -132,11 +132,18 @@ $(BUILD)/gpu_probe: gpu/gpu_probe.cpp gpu/device.h src/core/sampling.h $(WGPU_DI
 	@mkdir -p $(BUILD)
 	$(CXX) $(GPU_FLAGS) $< $(GPU_LINK) -o $@
 
-# Camera rays and first triangle met, on the graphics processor, compared with the
-# processor's; writes gpu_hits.ppm.
+GPU_SHADERS := $(wildcard gpu/*.wgsl)
+
+# Camera rays and the surface each one lands on, on the graphics processor, compared with
+# the processor's; writes gpu_hits.ppm.
 gpu-hits: $(BUILD)/gpu_hits
 	./$(BUILD)/gpu_hits data/scene.txt gpu_hits.ppm
 
-$(BUILD)/gpu_hits: gpu/gpu_hits.cpp gpu/device.h $(call engine_objects,$(RELEASE_DIR)) $(WGPU_DIR)/lib/libwgpu_native.a
+# The night scene lit by its lamps (matte surfaces, shadows; no reflections yet), on the
+# graphics processor; writes gpu_light.ppm.
+gpu-light: $(BUILD)/gpu_light
+	./$(BUILD)/gpu_light data/scene.txt gpu_light.ppm
+
+$(BUILD)/gpu_%: gpu/gpu_%.cpp gpu/device.h gpu/scene_buffers.h $(call engine_objects,$(RELEASE_DIR)) $(WGPU_DIR)/lib/libwgpu_native.a
 	@mkdir -p $(BUILD)
 	$(CXX) $(GPU_FLAGS) $< $(call engine_objects,$(RELEASE_DIR)) $(GPU_LINK) -o $@
