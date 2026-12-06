@@ -136,7 +136,7 @@ make test
 | `tests/test_lighting.cpp`  | random sampling, Fresnel, refraction, lamp beams and cut-off, fog (against numerical integration), image filters, denoiser |
 | `tests/test_shading.cpp`   | the path tracer on tiny scenes with a known answer: lamp light, shadows, sun highlights, flakes, window panes, fog glow, camera and depth of field |
 | `tests/test_image.cpp`     | HDR look, bloom, diffraction rays, lens defects, film grain, development settings and chain, PPM files |
-| `tests/test_end_to_end.cpp` | whole renders: white furnace (a white ball under an even sky must vanish), same image whatever the number of threads, small reference scene compared with `tests/data/reference.ppm` |
+| `tests/test_end_to_end.cpp` | whole renders: white furnace (a white ball under an even sky must vanish exactly: no light lost or created), same image whatever the number of threads, small reference scene compared with `tests/data/reference.ppm` |
 
 Run one group with a tag, e.g. `./build/tests/run_tests "[fog]"`.
 

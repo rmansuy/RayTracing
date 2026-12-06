@@ -74,18 +74,10 @@ Image read_ppm(const std::string& path) {
 TEST_CASE("White furnace: a white ball under an even sky disappears", "[end_to_end]") {
     const Rendered r = render_text(furnace_scene("1 1 1"), 24, 24, 16);
     const Image& image = r.result.image;
-    Color sum{0, 0, 0};
     for (const Color& c : image) {
-        // A few samples come back darker (about 1 pixel in 50 loses a quarter of one sample:
-        // probably rays that start just behind the surface they leave).
-        REQUIRE_THAT(c.x, WithinAbs(0.5, 0.05));
-        REQUIRE_THAT(c.z, WithinAbs(0.5, 0.05));
-        sum += c;
+        REQUIRE_THAT(c.x, WithinAbs(0.5, 1e-9));
+        REQUIRE_THAT(c.z, WithinAbs(0.5, 1e-9));
     }
-    const Color mean = sum / static_cast<double>(image.size());
-    CHECK_THAT(mean.x, WithinAbs(0.5, 0.002));
-    CHECK_THAT(mean.y, WithinAbs(0.5, 0.002));
-    CHECK_THAT(mean.z, WithinAbs(0.5, 0.002));
 }
 
 TEST_CASE("White furnace: a gray ball sends back its share of the light", "[end_to_end]") {

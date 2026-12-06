@@ -105,7 +105,13 @@ std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max) con
         if (interp.length_squared() > 1e-12) n = unit_vector(interp);
     }
     const bool front = dot(r.direction, geometric) < 0;
-    if (dot(r.direction, n) > 0) n = -n;  // shading normal faces the incoming ray
+    // The smoothed normal is put on the side of the surface the ray comes from. On a hit
+    // that grazes the surface it can still look away from the ray: the true normal of the
+    // triangle is used then (turned towards the ray, the smoothed one would point into the
+    // object and the next rays would be trapped inside it).
+    const Vec3 facing = front ? geometric : -geometric;
+    if (dot(n, facing) < 0) n = -n;
+    if (dot(r.direction, n) >= 0) n = facing;
     const Material& m = materials_[best_material];
     const Point3 p = r.at(t_max);
     if (m.bump) n = m.bumped_normal(p, n, unit_vector(r.direction));
