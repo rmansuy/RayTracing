@@ -55,13 +55,10 @@ struct AABB {
 
 // Triangle mesh with per-triangle materials, optional smooth (per-vertex) normals,
 // and a bounding volume hierarchy (BVH) so that rays only test nearby triangles.
-class Mesh : public Shape {
+// Triangles sharing their corners, with a tree of boxes (BVH) to find quickly the ones
+// a ray may hit. Materials are numbers in the table of materials of the scene.
+class Mesh {
 public:
-    int add_material(const Material& m) {
-        materials_.push_back(m);
-        return static_cast<int>(materials_.size()) - 1;
-    }
-
     int add_vertex(const Point3& p) {
         positions_.push_back(p);
         return static_cast<int>(positions_.size()) - 1;
@@ -90,9 +87,12 @@ public:
     // Call once after all geometry is added: computes smooth normals and builds the BVH.
     void finalize();
 
-    std::optional<Hit> intersect(const Ray& r, double t_min, double t_max) const override;
+    // Closest hit of the ray between t_min and t_max.
+    std::optional<Hit> intersect(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const;
 
-    Color transmittance(const Ray& r, double t_min, double t_max) const override;
+    // Share of the light (per color) that gets through along the ray between t_min and
+    // t_max: black if something opaque is in the way, tinted by the glass that is crossed.
+    Color transmittance(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const;
 
 private:
     static constexpr int kStackSize = 96;
@@ -142,7 +142,6 @@ private:
     std::vector<Point3> positions_;
     std::vector<Vec3> normals_;
     std::vector<Tri> tris_;
-    std::vector<Material> materials_;
     std::vector<Shader> shaders_;
     std::vector<Node> nodes_;
     std::vector<int> order_;

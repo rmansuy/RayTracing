@@ -120,12 +120,10 @@ public:
             if (part.mesh->triangle_count() == 0) continue;
             out.triangles += part.mesh->triangle_count();
             part.mesh->finalize();
-            std::unique_ptr<Shape> shape = std::move(part.mesh);
-            if (part.moving) shape = std::make_unique<Moving>(std::move(shape), part.motion);
-            if (!part.shadow) shape = std::make_unique<Shadowless>(std::move(shape));
-            out.shapes.push_back(std::move(shape));
+            out.shapes.parts.push_back({std::move(*part.mesh), part.motion, part.moving, part.shadow});
         }
         parts_.clear();
+        out.shapes.materials = std::move(material_list_);
         return out;
     }
 
@@ -153,7 +151,6 @@ private:
         Part part;
         part.shadow = shadow;
         part.mesh = std::make_unique<Mesh>();
-        for (const Material& m : material_list_) part.mesh->add_material(m);  // same numbers in every mesh
         if (motion) {
             part.motion = *motion;
             part.moving = true;

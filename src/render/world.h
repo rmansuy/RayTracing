@@ -6,11 +6,14 @@
 #include <vector>
 
 #include "core/math.h"
-#include "geometry/shapes.h"
+#include "geometry/objects.h"
 #include "render/fog.h"
 #include "render/lights.h"
 #include "render/sky.h"
 #include "scene/config.h"
+
+// Longest chain of rays the tracer has room for (see max_depth).
+inline constexpr int kMaxTraceDepth = 64;
 
 // Limits of the path tracing, from the [render] and [lighting] sections.
 struct TraceSettings {

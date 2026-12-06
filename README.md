@@ -15,7 +15,7 @@ A digital camera records, for every pixel, the light that reaches the sensor fro
    - a **matte** surface (asphalt, tyre, fabric) scatters light in every direction: the renderer sends *shadow rays* towards each light source to check whether it is visible (soft shadows come from aiming at random points of a light of a given size), plus a random ray to collect the light bounced by the surroundings (*indirect lighting*);
    - a **mirror-like** surface (chrome, car varnish, water) sends one reflected ray; a rough one (`roughness`, brushed metal, wet asphalt) is treated as a crowd of tiny tilted facets, which blurs the reflection and stretches the lights towards the viewer;
    - **glass** splits the ray into a reflected and a refracted part, in proportions given by the Fresnel equations.
-3. **Recursion.** Each new ray is traced the same way, so reflections of reflections, light seen through a window, or the glow of a street lamp on a wet road all come out of the same few rules. A ray that hits nothing returns the colour of the sky.
+3. **A tree of rays.** Each new ray is traced the same way, so reflections of reflections, light seen through a window, or the glow of a street lamp on a wet road all come out of the same few rules. A ray that hits nothing returns the colour of the sky. The tracer walks this tree with a plain loop and a small stack of its own, rather than with a function that calls itself.
 4. **Monte Carlo averaging.** Many of these choices are random (which point of the light, which bounce direction, which moment of the exposure). Averaging many random samples per pixel converges to the physically correct image; too few samples leave visible grain, which is why the renderer also includes a denoiser.
 5. **From light to picture.** The result is a *radiance* value per pixel, with no upper limit. Like a camera, the renderer then applies exposure, lens effects and a film response curve to obtain a displayable image.
 
@@ -158,7 +158,7 @@ Each module is a header (`.h`, the interface) and, when it has real work to do, 
 | Folder / file    | Role                                                                                   |
 |------------------|----------------------------------------------------------------------------------------|
 | `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling, pixel grids (`pixel_grid.h`: `Image` and per-pixel data) |
-| `src/geometry/`  | materials, triangle mesh and BVH (`mesh`), basic shapes (`mesh_builders`), moving objects (`shapes.h`) |
+| `src/geometry/`  | materials, triangle mesh and BVH (`mesh`), basic shapes (`mesh_builders`), hits and motion (`shapes.h`), the scene as plain tables of materials and moving parts (`objects`) |
 | `src/scene/`     | scene file reader (`config`), formula language (`expr`), HDR images, scene builder (`scene_loader`) |
 | `src/render/`    | sky, lamps, fog, world (scene, sun and trace settings), camera, the path tracer itself (`integrator`), one shading function per kind of material (`materials`) and the multithreaded loop (`renderer`) |
 | `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop` (the whole chain from light to picture), PPM output |

@@ -37,7 +37,7 @@ void Mesh::finalize() {
     }
 }
 
-std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max) const {
+std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const {
     if (nodes_.empty()) return std::nullopt;
 
     const Vec3 inv_dir{1.0 / r.direction.x, 1.0 / r.direction.y, 1.0 / r.direction.z};
@@ -112,13 +112,13 @@ std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max) con
     const Vec3 facing = front ? geometric : -geometric;
     if (dot(n, facing) < 0) n = -n;
     if (dot(r.direction, n) >= 0) n = facing;
-    const Material& m = materials_[best_material];
+    const Material& m = materials[best_material];
     const Point3 p = r.at(t_max);
     if (m.bump) n = m.bumped_normal(p, n, unit_vector(r.direction));
-    return Hit{t_max, p, n, front, &m, p};
+    return Hit{t_max, p, n, front, best_material, p};
 }
 
-Color Mesh::transmittance(const Ray& r, double t_min, double t_max) const {
+Color Mesh::transmittance(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const {
     Color through{1, 1, 1};
     if (nodes_.empty()) return through;
 
@@ -144,7 +144,7 @@ Color Mesh::transmittance(const Ray& r, double t_min, double t_max) const {
                 material = shaders_[tri.shader](r.at(t));
                 if (material < 0) continue;
             }
-            const Material& m = materials_[material];
+            const Material& m = materials[material];
             if (!m.lets_light_through()) return {0, 0, 0};
             if (m.type != Material::Type::Light) through = through * m.albedo;
         }

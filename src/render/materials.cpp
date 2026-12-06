@@ -7,13 +7,12 @@
 #include "core/color.h"
 #include "core/math.h"
 #include "geometry/material.h"
-#include "render/integrator.h"
 #include "render/optics.h"
 #include "scene/expr.h"
 
-Color Surface::follow(const Point3& origin, const Vec3& direction, double share) const {
-    if (path.depth + 1 >= world.settings.max_depth || path.weight * share < world.settings.min_contribution) return {0, 0, 0};
-    return trace(world, Ray{origin, direction, ray.time}, Path{path.depth + 1, path.bounces, path.weight * share}, rng);
+std::optional<Branch> Surface::follow(const Point3& origin, const Vec3& direction, double share) const {
+    if (path.depth + 1 >= world.settings.max_depth || path.weight * share < world.settings.min_contribution) return {};
+    return Branch{Ray{origin, direction, ray.time}, Path{path.depth + 1, path.bounces, path.weight * share}};
 }
 
 namespace {
@@ -24,11 +23,11 @@ double facets_visible(double width2, double c) { return 2 * c / (c + std::sqrt(w
 
 }  // namespace
 
-Color Surface::mirror(double roughness, double share) const {
+std::optional<Branch> Surface::mirror(double roughness, double share) const {
     const Vec3& n = hit.normal;
     if (roughness <= 0) {
         const Vec3 reflected = reflect(dir, n);
-        if (dot(reflected, n) <= 0) return {0, 0, 0};  // went below the surface
+        if (dot(reflected, n) <= 0) return {};  // went below the surface
         return follow(above, reflected, share);
     }
     // Rough surface: the ray bounces on one of the tiny mirrors the surface is made of.
@@ -42,16 +41,21 @@ Color Surface::mirror(double roughness, double share) const {
     const Vec3 facet = sin_tilt * std::cos(2 * kPi * u2) * tangent + sin_tilt * std::sin(2 * kPi * u2) * bitangent +
                        cos_tilt * n;
     const double towards_eye = dot(-dir, facet);
-    if (towards_eye <= 0) return {0, 0, 0};  // this facet is seen from behind
+    if (towards_eye <= 0) return {};  // this facet is seen from behind
     const Vec3 reflected = reflect(dir, facet);
     const double out = dot(reflected, n), in = dot(-dir, n);
-    if (out <= 0 || in <= 0) return {0, 0, 0};  // went below the surface
+    if (out <= 0 || in <= 0) return {};  // went below the surface
     // Facets hide one another when seen or lit at a grazing angle (Smith shadowing).
     const double weight =
         std::min(2.0, facets_visible(width2, in) * facets_visible(width2, out) * towards_eye / (in * cos_tilt));
     // A blurred reflection cannot show the sun as a sharp point: without this limit,
     // the few rays that happen to find it would leave isolated white dots.
-    return weight * limited(follow(above, reflected, share * weight), world.settings.bounce_limit);
+    auto branch = follow(above, reflected, share * weight);
+    if (branch) {
+        branch->weight = {weight, weight, weight};
+        branch->limit = world.settings.bounce_limit;
+    }
+    return branch;
 }
 
 // Direction of the metal flake found at point p (one flake per small cube of space).
@@ -130,10 +134,10 @@ Color direct_gloss(const Surface& s, double roughness) {
 
 // Light sent back by a matte surface: sun (with soft shadows), plus the light of the sky
 // and of the surrounding objects, found by following one random ray.
-Color shade_diffuse(const Surface& s) {
+Scatter shade_diffuse(const Surface& s) {
     const World& world = s.world;
     const Hit& hit = s.hit;
-    const Material& m = *hit.material;
+    const Material& m = s.material;
     const Vec3& dir = s.dir;
     const double time = s.ray.time;
     const Path& path = s.path;
@@ -158,71 +162,97 @@ Color shade_diffuse(const Surface& s) {
 
     each_light(s, brightest(albedo), receive);
 
+    Scatter out;
     const double weight = path.weight * brightest(albedo);
     if (path.bounces < world.settings.bounces && path.depth + 1 < world.settings.max_depth && weight >= world.settings.min_contribution) {
-        const Color in = trace(world, Ray{origin, random_matte_direction(n, rng), time},
-                               Path{path.depth + 1, path.bounces + 1, weight}, rng);
-        light += limited(in, world.settings.bounce_limit);
+        out.add(Branch{Ray{origin, random_matte_direction(n, rng), time}, Path{path.depth + 1, path.bounces + 1, weight},
+                       albedo, world.settings.bounce_limit});
     } else {
         light += world.fill;
     }
-    return albedo * light + highlight;
+    out.light = albedo * light + highlight;
+    return out;
 }
 
 // Colored base under a varnish: reflects a little face-on, much more at grazing angles.
-Color shade_paint(const Surface& s) {
-    const Material& m = *s.hit.material;
+Scatter shade_paint(const Surface& s) {
+    const Material& m = s.material;
     const double kr = m.shine + m.fresnel * (1.0 - m.shine) * std::pow(1.0 - s.cos_theta, 5);
-    Color c = (1.0 - kr) * shade_diffuse(s);
+    const Color varnish{kr, kr, kr};
+    Scatter out = shade_diffuse(s);
+    out.scale((1.0 - kr) * Color{1, 1, 1});
     if (s.sharp) {
-        c += kr * s.mirror(m.roughness, kr);
-        if (m.roughness > 0) c += kr * direct_gloss(s, m.roughness);
+        if (auto reflection = s.mirror(m.roughness, kr)) {
+            reflection->weight = varnish * reflection->weight;
+            out.add(reflection);
+        }
+        if (m.roughness > 0) out.light += kr * direct_gloss(s, m.roughness);
     }
-    return c;
+    return out;
 }
 
 // Mirror tinted by the color, optionally blurred.
-Color shade_metal(const Surface& s) {
-    const Material& m = *s.hit.material;
+Scatter shade_metal(const Surface& s) {
+    const Material& m = s.material;
     const Color tint = m.color_at(s.hit.local);
-    Color c = s.mirror(m.roughness, brightest(tint));
-    if (s.sharp && m.roughness > 0) c += direct_gloss(s, m.roughness);
-    return tint * c;
+    Scatter out;
+    out.add(s.mirror(m.roughness, brightest(tint)));
+    if (s.sharp && m.roughness > 0) out.light = direct_gloss(s, m.roughness);
+    return out.scale(tint);
 }
 
 // Window pane: the ray continues straight on, tinted, plus a reflection.
-Color shade_thin_glass(const Surface& s) {
-    const Material& m = *s.hit.material;
+Scatter shade_thin_glass(const Surface& s) {
+    const Material& m = s.material;
     const double kr = reflectance(s.cos_theta, 1.0 / m.ior);
-    Color c = (1.0 - kr) * m.albedo * s.follow(s.below, s.dir, (1.0 - kr) * brightest(m.albedo));
-    if (s.sharp) c += kr * s.mirror(0.0, kr);
-    return c;
+    Scatter out;
+    out.add(s.follow(s.below, s.dir, (1.0 - kr) * brightest(m.albedo)));
+    out.scale((1.0 - kr) * m.albedo);
+    if (s.sharp) {
+        if (auto reflection = s.mirror(0.0, kr)) {
+            reflection->weight = {kr, kr, kr};
+            out.add(reflection);
+        }
+    }
+    return out;
 }
 
 // Solid glass: the ray bends as it goes in or out, plus a reflection.
-Color shade_glass(const Surface& s) {
-    const Material& m = *s.hit.material;
+Scatter shade_glass(const Surface& s) {
+    const Material& m = s.material;
     const double eta_ratio = s.hit.front_face ? 1.0 / m.ior : m.ior;
     const double sin_theta = std::sqrt(1.0 - s.cos_theta * s.cos_theta);
     const double tint = brightest(m.albedo);
-    if (eta_ratio * sin_theta > 1.0) return m.albedo * s.mirror(0.0, tint);  // total internal reflection
+    Scatter out;
+    if (eta_ratio * sin_theta > 1.0) {  // total internal reflection
+        out.add(s.mirror(0.0, tint));
+        return out.scale(m.albedo);
+    }
 
-    // Blend reflection and refraction by their physical weights (no sampling noise).
+    // Both rays are followed, each with its physical weight (no sampling noise).
     const double kr = reflectance(s.cos_theta, eta_ratio);
-    Color c = (1.0 - kr) * s.follow(s.below, refract(s.dir, s.hit.normal, eta_ratio), (1.0 - kr) * tint);
-    if (s.sharp) c += kr * s.mirror(0.0, kr * tint);
-    return m.albedo * c;
+    out.add(s.follow(s.below, refract(s.dir, s.hit.normal, eta_ratio), (1.0 - kr) * tint));
+    out.scale((1.0 - kr) * Color{1, 1, 1});
+    if (s.sharp) {
+        if (auto reflection = s.mirror(0.0, kr * tint)) {
+            reflection->weight = {kr, kr, kr};
+            out.add(reflection);
+        }
+    }
+    return out.scale(m.albedo);
 }
 
-Color shade(const Surface& s) {
-    const Material& m = *s.hit.material;
+Scatter shade(const Surface& s) {
+    const Material& m = s.material;
     switch (m.type) {
-        case Material::Type::Light: return m.albedo;
+        case Material::Type::Light: break;
         case Material::Type::Diffuse: return shade_diffuse(s);
         case Material::Type::Paint: return shade_paint(s);
         case Material::Type::Metal: return shade_metal(s);
         case Material::Type::ThinGlass: return shade_thin_glass(s);
         case Material::Type::Glass: return shade_glass(s);
     }
-    return {0, 0, 0};
+    Scatter glow;
+    glow.light = m.albedo;
+    return glow;
 }

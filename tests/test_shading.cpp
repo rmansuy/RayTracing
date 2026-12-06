@@ -3,9 +3,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
+#include "core/color.h"
 #include "core/sampling.h"
 #include "helpers.h"
 #include "render/camera.h"
@@ -257,4 +259,82 @@ TEST_CASE("An object can be told to cast no shadow", "[shading][shadow]") {
     CHECK_THAT(seen_ghost->t, WithinAbs(1.999, 1e-9));
     CHECK(closest_hit(sliding, Ray{under, {0, 1, 0}, 0}));
     CHECK_FALSE(closest_hit(sliding, Ray{under, {0, 1, 0}, 0.5}));
+}
+
+// ---- The tree of rays ----
+
+namespace {
+
+// The plain way to write the tracer: a function that calls itself for every ray that
+// starts from what was hit. `trace` must give the very same result without doing so.
+Color trace_by_calling_itself(const World& world, const Ray& r, const Path& path, Rng& rng, int& rays) {
+    ++rays;
+    const Step step = trace_step(world, r, path, rng);
+    Color light = step.surface.light;
+    for (int i = 0; i < step.surface.count; ++i) {
+        const Branch& b = step.surface.branches[i];
+        light += b.weight * limited(trace_by_calling_itself(world, b.ray, b.path, rng, rays), b.limit);
+    }
+    return step.through * light + step.glow;
+}
+
+}  // namespace
+
+TEST_CASE("The tracer follows the tree of rays without calling itself", "[shading][tree]") {
+    // Every kind of material, with fog, sun and a lamp: a glass ball on a glossy floor,
+    // between a rough metal wall and a window pane.
+    const World world = world_of(
+        "[render]\nmax_depth = 9\nepsilon = 0.0001\nmin_contribution = 0.0001\n"
+        "[camera]\nlook_from = 0 1 5\nlook_at = 0 0.5 0\nup = 0 1 0\nfov = 50\naperture = 0\nfocus_distance = 5\n"
+        "[sky]\nred = 0.3\ngreen = 0.4\nblue = 0.6 + 0.3 * y\nsun_direction = 1 2 1\nsun_color = 4 4 3\nsun_glow = 2\nsun_size = 300\n"
+        "[lighting]\nsun = 2\nbounces = 3\nbounce_limit = 1.5\n"
+        "[fog]\ndensity = 0.05\nheight = 3\n"
+        "[light bulb]\nposition = -1 2 1\nintensity = 6\ncolor = 1 0.8 0.6\n"
+        "[material floor]\ntype = paint\ncolor = 0.5 0.3 0.2\nshine = 0.1\nroughness = 0.2\nflakes = 0.3\n"
+        "[material ball]\ntype = glass\ncolor = 0.9 1 0.9\n"
+        "[material wall]\ntype = metal\ncolor = 0.9 0.8 0.6\nroughness = 0.3\n"
+        "[material pane]\ntype = thin_glass\ncolor = 0.8 0.9 1\n"
+        "[material matte]\ntype = diffuse\ncolor = 0.7 0.7 0.7\nspecular = 0.2\n"
+        "[material neon]\ntype = light\ncolor = 3 1 1\n"
+        "[plane floor]\ny = 0\nhalf_size = 20\nmaterial = floor\n"
+        "[ellipsoid ball]\ncenter = 0 0.6 0\nradii = 0.6 0.6 0.6\nmaterial = ball\n"
+        "[box wall]\nmin = -3 0 -2\nmax = -2.8 2 2\nmaterial = wall\n"
+        "[box pane]\nmin = 1.5 0 -2\nmax = 1.55 2 2\nmaterial = pane\n"
+        "[box block]\nmin = -1 0 -3\nmax = 1 1.5 -2.5\nmaterial = matte\n"
+        "[box sign]\nmin = 2 0.5 -3\nmax = 2.5 1 -2.9\nmaterial = neon\n");
+
+    Rng aim{7};
+    int rays = 0, deepest = 0, samples_with_two_branches = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const Ray r{{0, 1, 5}, Vec3{4 * random_double(aim) - 2, 1.2 * random_double(aim) - 0.9, -5}, random_double(aim) - 0.5};
+        Rng one{static_cast<Rng::result_type>(100 + i)}, other = one;
+        int count = 0;
+        const Color expected = trace_by_calling_itself(world, r, Path{}, one, count);
+        const Color found = trace(world, r, Path{}, other);
+        REQUIRE(found.x == expected.x);
+        REQUIRE(found.y == expected.y);
+        REQUIRE(found.z == expected.z);
+        REQUIRE(one == other);  // the same random numbers were used
+        rays += count;
+        deepest = std::max(deepest, count);
+        if (trace_step(world, r, Path{}, one).surface.count == 2) ++samples_with_two_branches;
+    }
+    // The comparison did go through real trees, not single rays.
+    CHECK(rays > 3 * 4000);
+    CHECK(deepest > 12);
+    CHECK(samples_with_two_branches > 1000);
+}
+
+TEST_CASE("The longest chain of rays has a limit", "[shading][tree]") {
+    CHECK_THROWS_WITH(world_of(with(kMinimalScene, "max_depth = 8", "max_depth = 65")),
+                      Catch::Matchers::ContainsSubstring("'max_depth' must be between 1 and 64"));
+    CHECK_THROWS_WITH(world_of(with(kMinimalScene, "max_depth = 8", "max_depth = 0")),
+                      Catch::Matchers::ContainsSubstring("'max_depth' must be between 1 and 64"));
+    // At the limit, a ray trapped between two mirrors still ends.
+    const World hall = world_of(with(kMinimalScene, "max_depth = 8", "max_depth = 64\nmin_contribution = 0") +
+                                "[material mirror]\ntype = metal\ncolor = 1 1 1\n"
+                                "[box left]\nmin = -2 -50 -50\nmax = -1 50 50\nmaterial = mirror\n"
+                                "[box right]\nmin = 1 -50 -50\nmax = 2 50 50\nmaterial = mirror\n");
+    Rng rng{1};
+    CHECK(trace(hall, Ray{{0, 0, 0}, {1, 0.01, 0}, 0}, Path{}, rng).length() == 0);
 }

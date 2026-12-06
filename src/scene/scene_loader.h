@@ -11,6 +11,7 @@
 
 #include "geometry/material.h"
 #include "geometry/mesh_builders.h"
+#include "geometry/objects.h"
 #include "scene/config.h"
 #include "scene/expr.h"
 

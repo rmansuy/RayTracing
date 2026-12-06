@@ -1,5 +1,6 @@
 #include "render/world.h"
 
+#include <string>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -7,31 +8,17 @@
 #include "core/color.h"
 #include "core/math.h"
 #include "core/sampling.h"
-#include "geometry/shapes.h"
+#include "geometry/objects.h"
 #include "scene/config.h"
 #include "scene/scene_loader.h"
 
 std::optional<Hit> closest_hit(const World& world, const Ray& r) {
-    std::optional<Hit> best;
-    double closest = kInfinity;
-    for (const auto& shape : world.objects) {
-        if (auto h = shape->intersect(r, world.settings.epsilon, closest)) {
-            closest = h->t;
-            best = h;
-        }
-    }
-    return best;
+    return closest_hit(world.objects, r, world.settings.epsilon);
 }
 
 Color visibility(const World& world, const Point3& from, const Vec3& towards_light, double time,
                  double distance) {
-    Color through{1, 1, 1};
-    const Ray r{from, towards_light, time};
-    for (const auto& shape : world.objects) {
-        through = through * shape->transmittance(r, world.settings.epsilon, distance);
-        if (brightest(through) <= 0) break;
-    }
-    return through;
+    return transmittance(world.objects, Ray{from, towards_light, time}, world.settings.epsilon, distance);
 }
 
 Color sky_color(const World& world, const Vec3& dir, bool with_sun) {
@@ -47,6 +34,8 @@ TraceSettings TraceSettings::read(const Config& config) {
     TraceSettings t;
     const Section& render = config.get("render");
     t.max_depth = render.integer("max_depth");
+    if (t.max_depth < 1 || t.max_depth > kMaxTraceDepth)
+        render.fail("max_depth", "must be between 1 and " + std::to_string(kMaxTraceDepth));
     t.epsilon = render.number("epsilon");
     t.min_contribution = render.number("min_contribution", 0.01);
     const Section& lighting = config.get("lighting");

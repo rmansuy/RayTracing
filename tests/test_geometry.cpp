@@ -4,9 +4,12 @@
 
 #include <numbers>
 #include <random>
+#include <utility>
+#include <vector>
 
 #include "geometry/mesh.h"
 #include "geometry/mesh_builders.h"
+#include "geometry/objects.h"
 #include "geometry/shapes.h"
 
 using Catch::Matchers::WithinAbs;
@@ -42,25 +45,27 @@ std::optional<double> hit_triangle(const Ray& r, const Point3& a, const Point3& 
 
 TEST_CASE("A single triangle is hit where expected", "[mesh]") {
     Mesh mesh;
-    const int m = mesh.add_material(Material{});
+    const std::vector<Material> materials(1);
+    const int m = 0;
     mesh.add_triangle(mesh.add_vertex({0, 0, 0}), mesh.add_vertex({1, 0, 0}), mesh.add_vertex({0, 1, 0}), m, false);
     mesh.finalize();
 
-    const auto hit = mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, -1}}, 1e-3, 1e9);
+    const auto hit = mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, -1}}, 1e-3, 1e9, materials);
     REQUIRE(hit);
     CHECK_THAT(hit->t, WithinAbs(5, 1e-12));
     CHECK_THAT(hit->point.z, WithinAbs(0, 1e-12));
     CHECK_THAT(hit->normal.z, WithinAbs(1, 1e-12));  // faces the incoming ray
 
-    CHECK_FALSE(mesh.intersect(Ray{{0.8, 0.8, 5}, {0, 0, -1}}, 1e-3, 1e9));  // outside the triangle
-    CHECK_FALSE(mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, 1}}, 1e-3, 1e9));   // behind the ray
-    CHECK_FALSE(mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, -1}}, 1e-3, 4));    // farther than t_max
+    CHECK_FALSE(mesh.intersect(Ray{{0.8, 0.8, 5}, {0, 0, -1}}, 1e-3, 1e9, materials));  // outside the triangle
+    CHECK_FALSE(mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, 1}}, 1e-3, 1e9, materials));   // behind the ray
+    CHECK_FALSE(mesh.intersect(Ray{{0.2, 0.2, 5}, {0, 0, -1}}, 1e-3, 4, materials));    // farther than t_max
 }
 
 TEST_CASE("The BVH finds the same closest hit as testing every triangle", "[mesh][bvh]") {
     std::mt19937 rng(42);
     Mesh mesh;
-    const int m = mesh.add_material(Material{});
+    const std::vector<Material> materials(1);
+    const int m = 0;
     std::vector<std::array<Point3, 3>> triangles;
     for (int i = 0; i < 3000; ++i) {
         const Point3 center{uniform(rng, -10, 10), uniform(rng, -10, 10), uniform(rng, -10, 10)};
@@ -79,7 +84,7 @@ TEST_CASE("The BVH finds the same closest hit as testing every triangle", "[mesh
             const auto d = hit_triangle(r, t[0], t[1], t[2]);
             if (d && *d > 1e-3 && *d < best) best = *d;
         }
-        const auto hit = mesh.intersect(r, 1e-3, 1e9);
+        const auto hit = mesh.intersect(r, 1e-3, 1e9, materials);
         if (best < 1e9) {
             ++hits;
             REQUIRE(hit);
@@ -96,23 +101,24 @@ TEST_CASE("Opaque objects block the light, glass tints it", "[mesh]") {
     Material glass;
     glass.type = Material::Type::ThinGlass;
     glass.albedo = {0.5, 0.8, 1.0};
-    const int opaque = mesh.add_material(Material{});
-    const int tinted = mesh.add_material(glass);
+    const std::vector<Material> materials{Material{}, glass};
+    const int opaque = 0, tinted = 1;
     add_box(mesh, {-1, -1, 4}, {1, 1, 4.1}, {}, tinted);
     add_box(mesh, {-1, -1, 10}, {1, 1, 10.1}, {}, opaque);
     mesh.finalize();
 
     const Ray r{{0, 0, 0}, {0, 0, 1}};
-    const Color through_glass = mesh.transmittance(r, 1e-3, 8);
+    const Color through_glass = mesh.transmittance(r, 1e-3, 8, materials);
     CHECK(through_glass.x < 1);
     CHECK(through_glass.z > through_glass.x);  // blue glass lets more blue through
-    CHECK(mesh.transmittance(r, 1e-3, 20).x == 0);
-    CHECK(mesh.transmittance(Ray{{5, 5, 0}, {0, 0, 1}}, 1e-3, 20).x == 1);  // nothing in the way
+    CHECK(mesh.transmittance(r, 1e-3, 20, materials).x == 0);
+    CHECK(mesh.transmittance(Ray{{5, 5, 0}, {0, 0, 1}}, 1e-3, 20, materials).x == 1);  // nothing in the way
 }
 
 TEST_CASE("Basic shapes are closed and their normals point outwards", "[shapes]") {
     Mesh mesh;
-    const int m = mesh.add_material(Material{});
+    const std::vector<Material> materials(1);
+    const int m = 0;
     add_ellipsoid(mesh, {0, 0, 0}, {1, 2, 1}, {}, m, -1, 24, 12);
     mesh.finalize();
 
@@ -120,14 +126,14 @@ TEST_CASE("Basic shapes are closed and their normals point outwards", "[shapes]"
     for (int i = 0; i < 500; ++i) {
         // From inside, every direction hits the surface exactly once, from its back side.
         const Ray r{{0, 0, 0}, random_unit(rng)};
-        const auto hit = mesh.intersect(r, 1e-6, 1e9);
+        const auto hit = mesh.intersect(r, 1e-6, 1e9, materials);
         REQUIRE(hit);
         CHECK_FALSE(hit->front_face);
         const Ray out{hit->point + 1e-6 * r.direction, r.direction};
-        CHECK_FALSE(mesh.intersect(out, 1e-6, 1e9));
+        CHECK_FALSE(mesh.intersect(out, 1e-6, 1e9, materials));
     }
     // From outside, the ray meets the outer side.
-    const auto hit = mesh.intersect(Ray{{5, 0, 0}, {-1, 0, 0}}, 1e-6, 1e9);
+    const auto hit = mesh.intersect(Ray{{5, 0, 0}, {-1, 0, 0}}, 1e-6, 1e9, materials);
     REQUIRE(hit);
     CHECK(hit->front_face);
     CHECK_THAT(hit->point.x, WithinAbs(1, 1e-9));
@@ -149,10 +155,11 @@ TEST_CASE("Placed copies: offset, rotation and mirror", "[shapes]") {
 
     // A mirrored box is still closed with outward normals (winding flipped back).
     Mesh mesh;
-    const int m = mesh.add_material(Material{});
+    const std::vector<Material> materials(1);
+    const int m = 0;
     add_box(mesh, {-1, -1, -1}, {1, 1, 1}, mirrored, m);
     mesh.finalize();
-    const auto hit = mesh.intersect(Ray{{0, 0, -10}, {0, 0, 1}}, 1e-6, 1e9);
+    const auto hit = mesh.intersect(Ray{{0, 0, -10}, {0, 0, 1}}, 1e-6, 1e9, materials);
     REQUIRE(hit);
     CHECK(hit->front_face);
     CHECK_THAT(hit->point.z, WithinAbs(-3, 1e-12));  // the copy spans z = -3 .. -1
@@ -176,19 +183,26 @@ TEST_CASE("Motion: going to rest and back is the identity", "[motion]") {
 }
 
 TEST_CASE("A moving object is hit where it is at the ray's time", "[motion]") {
-    auto mesh = std::make_unique<Mesh>();
-    const int m = mesh->add_material(Material{});
-    add_box(*mesh, {-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}, {}, m);
-    mesh->finalize();
-    Motion motion;
-    motion.shift = {4, 0, 0};  // slides 4 m during the exposure
-    const Moving moving(std::move(mesh), motion);
+    Scene scene;
+    scene.materials.resize(1);
+    Part box;
+    add_box(box.mesh, {-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}, {}, 0);
+    box.mesh.finalize();
+    box.motion.shift = {4, 0, 0};  // slides 4 m during the exposure
+    box.moving = true;
+    scene.parts.push_back(std::move(box));
 
     const Ray at_start{{-2, 0, 5}, {0, 0, -1}, -0.5};  // the box is then around x = -2
     const Ray at_end{{-2, 0, 5}, {0, 0, -1}, 0.5};     // ...and around x = +2
-    const auto hit = moving.intersect(at_start, 1e-6, 1e9);
+    const auto hit = closest_hit(scene, at_start, 1e-6);
     REQUIRE(hit);
     CHECK_THAT(hit->point.x, WithinAbs(-2, 1e-12));
     CHECK_THAT(hit->local.x, WithinAbs(0, 1e-12));  // the material sees the box at rest
-    CHECK_FALSE(moving.intersect(at_end, 1e-6, 1e9));
+    CHECK(hit->material == 0);
+    CHECK_FALSE(closest_hit(scene, at_end, 1e-6));
+    // Its shadow moves with it, unless it is told to cast none.
+    CHECK(transmittance(scene, at_start, 1e-6, 1e9).x == 0);
+    CHECK(transmittance(scene, at_end, 1e-6, 1e9).x == 1);
+    scene.parts[0].shadow = false;
+    CHECK(transmittance(scene, at_start, 1e-6, 1e9).x == 1);
 }

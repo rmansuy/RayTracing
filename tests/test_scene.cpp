@@ -97,10 +97,10 @@ TEST_CASE("Regions change the material or cut holes", "[scene]") {
     CHECK_FALSE(down->front_face);
     const auto side = shoot(w, {5, 0, 0}, {-1, 0, 0});
     REQUIRE(side);
-    CHECK_THAT(side->material->albedo.y, WithinAbs(0.1, 1e-12));
+    CHECK_THAT(w.objects.materials[side->material].albedo.y, WithinAbs(0.1, 1e-12));
     const auto front = shoot(w, {0, 0, 5}, {0, 0, -1});
     REQUIRE(front);
-    CHECK_THAT(front->material->albedo.y, WithinAbs(0.8, 1e-12));
+    CHECK_THAT(w.objects.materials[front->material].albedo.y, WithinAbs(0.8, 1e-12));
 }
 
 TEST_CASE("Copies, mirror images and repetitions", "[scene]") {

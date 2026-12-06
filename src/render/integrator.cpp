@@ -9,20 +9,24 @@
 #include "geometry/material.h"
 #include "render/materials.h"
 
-// Color seen along the ray, without the fog; `distance` receives the distance to what was hit.
-static Color trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, double& distance, Guide* guide) {
+// What the ray hits, without the fog; `distance` receives the distance to it.
+static Scatter trace_clear(const World& world, const Ray& r, const Path& path, Rng& rng, double& distance, Guide* guide) {
     const Vec3 dir = unit_vector(r.direction);
     const bool sharp = path.bounces == 0;  // nothing matte between the camera and this ray
 
     auto hit = closest_hit(world, r);
     distance = hit ? hit->t * r.direction.length() : kInfinity;
-    if (!hit) return sky_color(world, dir, sharp);
+    if (!hit) {
+        Scatter sky;
+        sky.light = sky_color(world, dir, sharp);
+        return sky;
+    }
 
-    const Material& m = *hit->material;
+    const Material& m = world.objects.materials[hit->material];
     if (guide && m.type != Material::Type::Light)
         *guide = {true, m.color_at(hit->local), hit->normal, hit->point, distance};
     const Vec3& n = hit->normal;
-    const Surface surface{world, r, *hit, path, rng, dir, std::clamp(dot(-dir, n), 0.0, 1.0),
+    const Surface surface{world, r, *hit, m, path, rng, dir, std::clamp(dot(-dir, n), 0.0, 1.0),
                           hit->point + world.settings.epsilon * n, hit->point - world.settings.epsilon * n, sharp};
     return shade(surface);
 }
@@ -69,11 +73,60 @@ static Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double 
     return glow;
 }
 
-Color trace(const World& world, const Ray& r, const Path& path, Rng& rng, Guide* guide) {
+Step trace_step(const World& world, const Ray& r, const Path& path, Rng& rng, Guide* guide) {
+    Step step;
     double distance;
-    const Color seen = trace_clear(world, r, path, rng, distance, guide);
-    if (!world.fog.on) return seen;
-    const Vec3 dir = unit_vector(r.direction);
-    const double through = std::exp(-world.fog.optical_depth(r.origin, dir, distance));
-    return through * seen + fog_glow(world, r, dir, distance, path.bounces == 0, rng);
+    step.surface = trace_clear(world, r, path, rng, distance, guide);
+    if (world.fog.on) {
+        const Vec3 dir = unit_vector(r.direction);
+        step.through = std::exp(-world.fog.optical_depth(r.origin, dir, distance));
+        step.glow = fog_glow(world, r, dir, distance, path.bounces == 0, rng);
+    }
+    return step;
+}
+
+// The rays form a tree: the camera ray, the rays that start where it hit, and so on.
+// The tree is walked without any function calling itself: the rays still to trace wait
+// in `waiting`, and `open` holds the rays already traced whose branches are not all
+// back yet, from the camera ray down to the one being completed.
+Color trace(const World& world, const Ray& r, const Path& path, Rng& rng, Guide* guide) {
+    struct Waiting {
+        Ray ray;
+        Path path;
+        Color weight;
+        double limit;
+    };
+    struct Open {
+        Color light;   // its own light, plus what its branches have brought so far
+        double through;
+        Color glow;
+        Color weight;  // what its parent does with its light (see Branch)
+        double limit;
+        int missing;   // branches not back yet
+    };
+    // A ray leaves at most one other ray waiting at each depth.
+    Waiting waiting[kMaxTraceDepth + 2];
+    Open open[kMaxTraceDepth + 1];
+    int waiting_count = 0, open_count = 0;
+    waiting[waiting_count++] = {r, path, {1, 1, 1}, kInfinity};
+
+    for (;;) {
+        const Waiting next = waiting[--waiting_count];
+        const Step step = trace_step(world, next.ray, next.path, rng, open_count == 0 ? guide : nullptr);
+        open[open_count++] = {step.surface.light, step.through, step.glow, next.weight, next.limit, step.surface.count};
+        // Last branch on top: the first one is traced first, with everything that follows from it.
+        for (int i = step.surface.count - 1; i >= 0; --i) {
+            const Branch& b = step.surface.branches[i];
+            waiting[waiting_count++] = {b.ray, b.path, b.weight, b.limit};
+        }
+        // Rays with nothing left to wait for hand their light to their parent.
+        while (open[open_count - 1].missing == 0) {
+            const Open done = open[--open_count];
+            const Color light = done.through * done.light + done.glow;
+            if (open_count == 0) return light;
+            Open& parent = open[open_count - 1];
+            parent.light += done.weight * limited(light, done.limit);
+            --parent.missing;
+        }
+    }
 }
