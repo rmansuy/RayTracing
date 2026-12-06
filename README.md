@@ -161,7 +161,7 @@ Nothing above needs it. The GPU programs use the [wgpu-native](https://github.co
 |---|---|
 | `make gpu-deps` | downloads the ready-made library for this machine into `third_party/wgpu` (about 14 MB) |
 | `make gpu-probe` | finds the graphics processor and checks a first computation on it: the random numbers of the renderer, compared with the processor's |
-| `make gpu-hits` | first step of the renderer: the graphics processor makes the camera rays of the night scene and finds the first triangle each one meets; the result is compared with the processor's and drawn in `gpu_hits.ppm` (surfaces in grey, no materials or light yet) |
+| `make gpu-hits` | first steps of the renderer: the graphics processor makes the camera rays of the night scene, finds the first triangle each one meets and runs the formulas of the regions there (holes, material); the result is compared with the processor's and drawn in `gpu_hits.ppm` (plain color of the materials, no light yet) |
 
 How it is laid out: `src/gpu/` turns the scene into tables of plain numbers and walks them on the processor (no library needed, covered by the unit tests); `gpu/` holds the shaders (`.wgsl`) and the programs that run them, each shader following the processor's walk step by step so that the two can be compared ray by ray.
 

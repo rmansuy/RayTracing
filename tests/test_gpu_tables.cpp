@@ -13,6 +13,7 @@
 #include "gpu/tables.h"
 #include "helpers.h"
 #include "render/camera.h"
+#include "render/world.h"
 
 using Catch::Matchers::WithinAbs;
 
@@ -157,4 +158,102 @@ TEST_CASE("The rays of the tables are the rays of the renderer", "[gpu]") {
             }
         }
     }
+}
+
+namespace {
+
+// A ball and a box cut and painted by regions whose formulas use about everything the
+// formula language has.
+const std::string kRegionScene =
+    kMinimalScene +
+    "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
+    "[material red]\ntype = diffuse\ncolor = 0.8 0.1 0.1\n"
+    "[material blue]\ntype = diffuse\ncolor = 0.1 0.1 0.8\n"
+    "[curve bump]\n-1 0\n-0.3 0.5\n0.2 0.1\n1 0.6\n"
+    "[function ring]\nargs = a b r\nvalue = abs(hypot(a, b) - r) < 0.05\n"
+    "[region window]\nwhen = ring(x, y, 0.5) and z > 0\nmaterial = hole\n"
+    "[region stripes]\nwhen = mod(atan2(z, x) + rad(10), 0.5) < 0.2 and y < bump(x) ^ 2\nmaterial = red\n"
+    "[region cloud]\nwhen = fbm(3 * x, 3 * y, 3 * z) > 0.1 or noise(x * 7, y, z) > 0.6\nmaterial = blue\n"
+    "[region cut]\nlet k = smoothstep(-1, 1, x)\nwhen = if(k > 0.5, sin(9 * y) > 0.3, not (cos(9 * z) > 0.3)) "
+    "and clamp(sq(x) + spow(y, 3), 0, 1) != round(0.2) and max(x, min(y, z)) <= 0.9 and sign(x) * sqrt(abs(x)) "
+    ">= -0.95 and exp(x) > 0.4 and log(2 + x) > -1 and tan(x) < 5 and asin(clamp(y, -1, 1)) + acos(0) + atan(z) "
+    "> -9 and floor(4 * x) + ceil(x) != 7 and mix(x, y, 0.3) == mix(x, y, 0.3) and pow(2, x) > -x\n"
+    "material = hole\n"
+    "[ellipsoid ball]\ncenter = -1.2 0 0\nradii = 1 1 1\nmaterial = white\nregions = window stripes cloud\n"
+    "[box crate]\nmin = 0.4 -0.8 -0.8\nmax = 2 0.8 0.8\nmaterial = white\nregions = cut cloud\n";
+
+}  // namespace
+
+TEST_CASE("The formulas in single precision give the values of the engine", "[gpu][formula]") {
+    std::size_t triangles = 0;
+    const World world = build_world(load_text(kRegionScene), triangles);
+    const Materials& materials = world.objects.materials;
+    const gpu::Tables tables = gpu::flatten(world.objects);
+    REQUIRE(tables.regions.size() == materials.regions.size());
+    REQUIRE(tables.regions.size() == 4);
+    REQUIRE(tables.curves.size() == 1);
+    CHECK(tables.regions[0].material == gpu::kNothing);
+
+    Rng rng(9);
+    int differ = 0;
+    const int count = 5000;
+    for (int i = 0; i < count; ++i) {
+        float at[3];
+        for (float& c : at) c = static_cast<float>(3 * random_double(rng) - 1.5);
+        for (std::size_t r = 0; r < tables.regions.size(); ++r) {
+            double slots[expr::kMaxSlots];
+            const double expected = *Material::evaluate(materials.regions[r].when, {at[0], at[1], at[2]}, *materials.tables, slots);
+            float flat[expr::kMaxSlots];
+            flat[0] = at[0];
+            flat[1] = at[1];
+            flat[2] = at[2];
+            gpu::run_program(tables, tables.regions[r].program, flat);
+            // Yes or no: only a point on the very edge of a region may fall on the other side.
+            if ((expected != 0) != (flat[tables.programs[tables.regions[r].program].results] != 0)) ++differ;
+        }
+    }
+    CHECK(differ < 10);
+}
+
+TEST_CASE("Walking the tables cuts the holes and picks the materials of the regions", "[gpu][formula]") {
+    std::size_t triangles = 0;
+    const World world = build_world(load_text(kRegionScene), triangles);
+    const gpu::Tables tables = gpu::flatten(world.objects);
+    REQUIRE(tables.surfaces.size() == 2);
+
+    Rng rng(11);
+    const int count = 20000;
+    int differ = 0, through_holes = 0, hits = 0;
+    int with_material[3] = {};
+    for (int i = 0; i < count; ++i) {
+        gpu::Ray flat{};
+        const Vec3 from = 6.0 * unit_vector(random_in_unit_sphere(rng) + Vec3{0, 0, 0.3});
+        const Vec3 dir = Vec3{4 * random_double(rng) - 2.2, 1.6 * random_double(rng) - 0.8, 1.6 * random_double(rng) - 0.8} - from;
+        for (int k = 0; k < 3; ++k) {
+            flat.origin[k] = static_cast<float>(from[k]);
+            flat.direction[k] = static_cast<float>(dir[k]);
+        }
+        const Ray ray{{flat.origin[0], flat.origin[1], flat.origin[2]}, {flat.direction[0], flat.direction[1], flat.direction[2]}, 0};
+
+        const auto expected = closest_hit(world.objects, ray, 1e-4);
+        const gpu::FirstHit found = gpu::first_hit(tables, flat, 1e-4f);
+        if (expected.has_value() != (found.triangle != gpu::kNothing)) {
+            ++differ;
+            continue;
+        }
+        if (!expected) continue;
+        ++hits;
+        if (std::abs(found.t - expected->t) > 1e-4 || found.material != static_cast<std::uint32_t>(expected->material)) {
+            ++differ;
+            continue;
+        }
+        REQUIRE(found.material < 3);
+        ++with_material[found.material];
+        // A hit on the far side of an object means the ray went in through a hole.
+        if (expected->t > 1.02 && !expected->front_face) ++through_holes;
+    }
+    CHECK(hits > count / 2);
+    for (const int n : with_material) CHECK(n > 300);
+    CHECK(through_holes > 100);
+    CHECK(differ < count / 200);  // edges of triangles and of regions
 }

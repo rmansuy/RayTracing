@@ -1,6 +1,6 @@
 // For one sample of every pixel: the ray of the camera, and the first triangle it meets.
 // Follows gpu::camera_ray and gpu::first_hit (src/gpu/tables.cpp) step by step; the
-// tables are the ones of src/gpu/tables.h. Needs rng.wgsl before it.
+// tables are the ones of src/gpu/tables.h. Needs rng.wgsl and formula.wgsl before it.
 
 const LEAF = 0x80000000u;
 const NOTHING = 0xffffffffu;
@@ -18,7 +18,7 @@ struct View {
 }
 
 struct Node { lo: vec3f, a: u32, hi: vec3f, b: u32 }
-struct Triangle { p0: vec3f, id: u32, p1: vec3f, material: u32, p2: vec3f, regions: u32 }
+struct Triangle { p0: vec3f, id: u32, p1: vec3f, material: u32, p2: vec3f, surface: u32 }
 struct Part {
     root: u32, moving: u32, shadow: u32, unused: u32,
     shift: vec3f, angle: f32,
@@ -26,13 +26,22 @@ struct Part {
     center: vec3f, unused3: f32,
 }
 struct Ray { origin: vec3f, direction: vec3f, time: f32 }
-struct FirstHit { t: f32, triangle: u32, u: f32, v: f32 }
+struct FirstHit { t: f32, triangle: u32, u: f32, v: f32, material: u32 }
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
 @group(0) @binding(3) var<storage, read> parts: array<Part>;
 @group(0) @binding(4) var<storage, read_write> hits: array<FirstHit>;
+@group(0) @binding(5) var<storage, read> code: array<Instr>;
+@group(0) @binding(6) var<storage, read> programs: array<Program>;
+@group(0) @binding(7) var<storage, read> regions: array<Region>;
+@group(0) @binding(8) var<storage, read> surfaces: array<Surface>;
+@group(0) @binding(9) var<storage, read> surface_regions: array<u32>;
+@group(0) @binding(10) var<storage, read> curves: array<CurveRange>;
+@group(0) @binding(11) var<storage, read> curve_points: array<vec2f>;
+@group(0) @binding(12) var<storage, read> images: array<ImageRange>;
+@group(0) @binding(13) var<storage, read> pixels: array<f32>;
 
 fn camera_ray(i: u32, j: u32) -> Ray {
     var rng = rng_start(view.sample, j * view.width + i);
@@ -87,9 +96,10 @@ fn enters(index: u32, origin: vec3f, inv_dir: vec3f, t_min_in: f32, t_max_in: f3
 }
 
 fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
-    var best = FirstHit(FAR, NOTHING, 0.0, 0.0);
+    var best = FirstHit(FAR, NOTHING, 0.0, 0.0, NOTHING);
     var stack_node: array<u32, STACK_SIZE>;
     var stack_t: array<f32, STACK_SIZE>;
+    var scratch: Scratch;
     let part_count = arrayLength(&parts);
     for (var p = 0u; p < part_count; p++) {
         let part = parts[p];
@@ -133,7 +143,14 @@ fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
                     let v = dot(direction, qvec) * inv_det;
                     if (v < 0.0 || u + v > 1.0) { continue; }
                     let t = dot(e2, qvec) * inv_det;
-                    if (t > t_min && t < best.t) { best = FirstHit(t, k, u, v); }
+                    if (!(t > t_min && t < best.t)) { continue; }
+                    var material = triangles[k].material;
+                    let surface = triangles[k].surface;
+                    if (surface != NOTHING) {
+                        material = material_at(surface, origin + t * direction, &scratch);
+                        if (material == NOTHING) { continue; }  // hole: the ray goes through
+                    }
+                    best = FirstHit(t, k, u, v, material);
                 }
                 continue;
             }

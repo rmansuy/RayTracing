@@ -2,10 +2,10 @@
 // of a scene, the graphics processor makes the ray of the camera and finds the first
 // triangle it meets (gpu/first_hit.wgsl). The same is done here by walking the same
 // tables (src/gpu/tables.cpp), and the two are compared. Writes a picture of what the
-// graphics processor found: every surface in grey, brighter when it faces the camera.
+// graphics processor found: every surface in the plain color of its material, brighter
+// when it faces the camera.
 //
 // Usage: gpu_hits [scene.txt] [output.ppm] [width] [samples]
-// Regions are not looked at yet, so the holes they cut are not there.
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/color.h"
 #include "device.h"
 #include "gpu/tables.h"
 #include "image/ppm.h"
@@ -70,7 +71,7 @@ int run(int argc, char* argv[]) {
                 height, samples, tables.triangles.size(), tables.nodes.size(), device->name.c_str(),
                 device->backend.c_str());
 
-    const std::string shader = gpu::read_shaders({"gpu/rng.wgsl", "gpu/first_hit.wgsl"});
+    const std::string shader = gpu::read_shaders({"gpu/rng.wgsl", "gpu/formula.wgsl", "gpu/first_hit.wgsl"});
     if (shader.empty()) return 1;
     const auto compile_start = std::chrono::steady_clock::now();
     const WGPUComputePipeline pipeline = gpu::make_pipeline(*device, shader);
@@ -83,7 +84,11 @@ int run(int argc, char* argv[]) {
     const WGPUBindGroup group =
         gpu::bind(*device, pipeline,
                   {view_buffer, gpu::make_table(*device, tables.nodes), gpu::make_table(*device, tables.triangles),
-                   gpu::make_table(*device, tables.parts), hits_buffer});
+                   gpu::make_table(*device, tables.parts), hits_buffer, gpu::make_table(*device, tables.code),
+                   gpu::make_table(*device, tables.programs), gpu::make_table(*device, tables.regions),
+                   gpu::make_table(*device, tables.surfaces), gpu::make_table(*device, tables.surface_regions),
+                   gpu::make_table(*device, tables.curves), gpu::make_table(*device, tables.curve_points),
+                   gpu::make_table(*device, tables.images), gpu::make_table(*device, tables.pixels)});
     if (gpu::failed || !group) return 1;
 
     const auto groups_x = static_cast<std::uint32_t>((width + 7) / 8), groups_y = static_cast<std::uint32_t>((height + 7) / 8);
@@ -93,6 +98,7 @@ int run(int argc, char* argv[]) {
     if (!gpu::read_back(*device, copy, found)) return 1;
     const double compile_seconds = seconds_since(compile_start);
 
+    const std::size_t material_count = world.objects.materials.list.size();
     Image picture(width, height);
     std::size_t same = 0, close = 0, other = 0, met = 0;
     double gpu_seconds = 0, cpu_seconds = 0, worst_gap = 0;
@@ -126,9 +132,9 @@ int run(int argc, char* argv[]) {
         for (std::size_t p = 0; p < pixels; ++p) {
             const gpu::FirstHit& g = found[p];
             const gpu::FirstHit& c = expected[p];
-            if (g.triangle == c.triangle && g.t == c.t && g.u == c.u && g.v == c.v) {
+            if (g.triangle == c.triangle && g.material == c.material && g.t == c.t && g.u == c.u && g.v == c.v) {
                 ++same;
-            } else if (g.triangle == c.triangle) {
+            } else if (g.triangle == c.triangle && g.material == c.material) {
                 ++close;  // same triangle, numbers rounded another way
                 worst_gap = std::max(worst_gap, std::fabs(static_cast<double>(g.t) - c.t) / std::max(1e-30, std::fabs(static_cast<double>(c.t))));
             } else {
@@ -138,8 +144,10 @@ int run(int argc, char* argv[]) {
                 ++met;
                 const auto i = static_cast<std::uint32_t>(p % static_cast<std::size_t>(width));
                 const auto j = static_cast<std::uint32_t>(p / static_cast<std::size_t>(width));
-                const double grey = 0.08 + 0.87 * facing(tables.triangles[g.triangle], gpu::camera_ray(view, i, j));
-                picture[p] += Color{grey, grey, grey} / samples;
+                const double light = 0.1 + 0.9 * facing(tables.triangles[g.triangle], gpu::camera_ray(view, i, j));
+                const Color& color = world.objects.materials[static_cast<int>(std::min<std::size_t>(g.material, material_count - 1))].albedo;
+                // Lamps and glass have colors of their own range: kept visible.
+                picture[p] += light * (0.15 * Color{1, 1, 1} + 0.85 * color / std::max(1.0, brightest(color))) / samples;
             }
         }
     }
@@ -151,9 +159,9 @@ int run(int argc, char* argv[]) {
                 rays / gpu_seconds / 1e6);
     std::printf("Processor, %u threads, same tables: %.3f s (%.1f million rays/s)\n", thread_count, cpu_seconds,
                 rays / cpu_seconds / 1e6);
-    std::printf("Same triangle, same numbers to the last digit: %zu (%.3f %%)\n", same, 100.0 * static_cast<double>(same) / rays);
-    std::printf("Same triangle, numbers rounded another way: %zu (largest gap in distance: %.1e of it)\n", close, worst_gap);
-    std::printf("Another triangle: %zu (%.4f %%)\n", other, 100.0 * static_cast<double>(other) / rays);
+    std::printf("Same triangle and material, same numbers to the last digit: %zu (%.3f %%)\n", same, 100.0 * static_cast<double>(same) / rays);
+    std::printf("Same triangle and material, numbers rounded another way: %zu (largest gap in distance: %.1e of it)\n", close, worst_gap);
+    std::printf("Another triangle or material: %zu (%.4f %%)\n", other, 100.0 * static_cast<double>(other) / rays);
 
     if (!write_ppm(output, picture)) {
         std::fprintf(stderr, "cannot open %s for writing\n", output);

@@ -1,8 +1,11 @@
 #include "gpu/tables.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 
+#include "core/formula.h"
 #include "core/sampling.h"
 
 namespace gpu {
@@ -58,15 +61,250 @@ float enters(const Node& node, const F3& origin, const F3& inv_dir, float t_min,
     return t_min;
 }
 
+template <typename T>
+std::uint32_t size_of(const std::vector<T>& table) {
+    return static_cast<std::uint32_t>(table.size());
+}
+
+// Copies a formula into the tables; returns its number there.
+std::uint32_t add_program(Tables& tables, const expr::Procedure& f) {
+    tables.programs.push_back({size_of(tables.code), size_of(f.program.code), static_cast<std::uint32_t>(f.results),
+                               static_cast<std::uint32_t>(f.program.slots)});
+    for (const expr::Instr& in : f.program.code) {
+        Instr flat{static_cast<std::uint32_t>(in.op), static_cast<std::uint32_t>(in.a)};
+        if (in.op == expr::Op::Const) flat.arg = std::bit_cast<std::uint32_t>(static_cast<float>(in.k));
+        tables.code.push_back(flat);
+    }
+    return size_of(tables.programs) - 1;
+}
+
+// ---- The machine of core/formula.h, in single precision ----
+
+// The shaders name the instructions and the builtins by their numbers.
+static_assert(static_cast<int>(expr::Op::Const) == 0 && static_cast<int>(expr::Op::Builtin) == 18 &&
+              static_cast<int>(expr::Op::Image) == 20 && expr::kPow == 3 && expr::kClamp == 16 && expr::kFbm == 28);
+
+std::uint32_t lattice_hash(std::int32_t x, std::int32_t y, std::int32_t z) {
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 0x8da6b343u ^ static_cast<std::uint32_t>(y) * 0xd8163841u ^
+                      static_cast<std::uint32_t>(z) * 0xcb1ab31fu;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return h;
+}
+
+float lattice_gradient(std::uint32_t h, float x, float y, float z) {
+    h &= 15;
+    const float u = h < 8 ? x : y;
+    const float v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
+    return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+}
+
+float fade(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+float noise3(float x, float y, float z) {
+    if (!(std::fabs(x) < 1e9f && std::fabs(y) < 1e9f && std::fabs(z) < 1e9f)) return 0;
+    const float fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+    const auto ix = static_cast<std::int32_t>(fx), iy = static_cast<std::int32_t>(fy), iz = static_cast<std::int32_t>(fz);
+    x -= fx;
+    y -= fy;
+    z -= fz;
+    auto corner = [&](int dx, int dy, int dz) {
+        return lattice_gradient(lattice_hash(ix + dx, iy + dy, iz + dz), x - static_cast<float>(dx),
+                                y - static_cast<float>(dy), z - static_cast<float>(dz));
+    };
+    const float u = fade(x), v = fade(y), w = fade(z);
+    return lerp(lerp(lerp(corner(0, 0, 0), corner(1, 0, 0), u), lerp(corner(0, 1, 0), corner(1, 1, 0), u), v),
+                lerp(lerp(corner(0, 0, 1), corner(1, 0, 1), u), lerp(corner(0, 1, 1), corner(1, 1, 1), u), v), w);
+}
+
+float fbm3(float x, float y, float z) {
+    float sum = 0, amplitude = 0.5f;
+    for (int octave = 0; octave < 5; ++octave) {
+        sum += amplitude * noise3(x, y, z);
+        x = x * 2 + 17.3f;
+        y = y * 2 + 5.1f;
+        z = z * 2 + 9.7f;
+        amplitude *= 0.5f;
+    }
+    return sum / 0.96875f;
+}
+
+float spline(const Tables& tables, std::uint32_t curve, float x) {
+    const Point2* p = tables.curve_points.data() + tables.curves[curve].first;
+    const int n = static_cast<int>(tables.curves[curve].count);
+    if (x <= p[0].x) return p[0].y;
+    if (x >= p[n - 1].x) return p[n - 1].y;
+    int i = 0;
+    while (x > p[i + 1].x) ++i;
+    auto slope = [&](int k) {
+        const int a = std::max(k - 1, 0), b = std::min(k + 1, n - 1);
+        return (p[b].y - p[a].y) / (p[b].x - p[a].x);
+    };
+    const float h = p[i + 1].x - p[i].x, t = (x - p[i].x) / h;
+    const float t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * p[i].y + (t3 - 2 * t2 + t) * h * slope(i) + (-2 * t3 + 3 * t2) * p[i + 1].y +
+           (t3 - t2) * h * slope(i + 1);
+}
+
+// Color of the endlessly repeated picture at (u, v), as Picture::at.
+F3 picture_at(const Tables& tables, std::uint32_t image, float u, float v) {
+    if (!(std::fabs(u) < 1e9f && std::fabs(v) < 1e9f)) return {0, 0, 0};
+    const ImageRange& range = tables.images[image];
+    const auto width = static_cast<int>(range.width), height = static_cast<int>(range.height);
+    const float x = (u - std::floor(u)) * static_cast<float>(width) - 0.5f;
+    const float y = (v - std::floor(v)) * static_cast<float>(height) - 0.5f;
+    const float fx = std::floor(x), fy = std::floor(y);
+    const float tx = x - fx, ty = y - fy;
+    auto wrap = [](float i, int n) { return static_cast<std::uint32_t>((static_cast<int>(i) % n + n) % n); };
+    const std::uint32_t x0 = wrap(fx, width), x1 = wrap(fx + 1, width), y0 = wrap(fy, height), y1 = wrap(fy + 1, height);
+    auto pixel = [&](std::uint32_t px, std::uint32_t py) {
+        return F3(tables.pixels.data() + range.first + (py * range.width + px) * 3);
+    };
+    return (1 - ty) * ((1 - tx) * pixel(x0, y0) + tx * pixel(x1, y0)) + ty * ((1 - tx) * pixel(x0, y1) + tx * pixel(x1, y1));
+}
+
+float truth(bool b) { return b ? 1.0f : 0.0f; }
+
+float call_builtin(std::uint32_t id, const float* a) {
+    switch (id) {
+        case expr::kAbs: return std::fabs(a[0]);
+        case expr::kSqrt: return std::sqrt(a[0]);
+        case expr::kSq: return a[0] * a[0];
+        case expr::kPow: return std::pow(a[0], a[1]);
+        case expr::kExp: return std::exp(a[0]);
+        case expr::kLog: return std::log(a[0]);
+        case expr::kSin: return std::sin(a[0]);
+        case expr::kCos: return std::cos(a[0]);
+        case expr::kTan: return std::tan(a[0]);
+        case expr::kAsin: return std::asin(a[0]);
+        case expr::kAcos: return std::acos(a[0]);
+        case expr::kAtan: return std::atan(a[0]);
+        case expr::kAtan2: return std::atan2(a[0], a[1]);
+        case expr::kHypot: return std::sqrt(a[0] * a[0] + a[1] * a[1]);
+        case expr::kMin: return std::min(a[0], a[1]);
+        case expr::kMax: return std::max(a[0], a[1]);
+        case expr::kClamp: return std::min(std::max(a[0], a[1]), a[2]);
+        case expr::kFloor: return std::floor(a[0]);
+        case expr::kCeil: return std::ceil(a[0]);
+        case expr::kRound: return std::round(a[0]);
+        case expr::kSign: return a[0] > 0 ? 1.0f : (a[0] < 0 ? -1.0f : 0.0f);
+        case expr::kSpow: {
+            const float p = std::pow(std::fabs(a[0]), a[1]);
+            return a[0] < 0 ? -p : p;
+        }
+        case expr::kSmoothstep: {
+            const float t = std::min(std::max((a[2] - a[0]) / (a[1] - a[0]), 0.0f), 1.0f);
+            return t * t * (3 - 2 * t);
+        }
+        case expr::kMix: return a[0] + (a[1] - a[0]) * a[2];
+        case expr::kIf: return a[0] != 0 ? a[1] : a[2];
+        case expr::kMod: return a[0] - a[1] * std::floor(a[0] / a[1]);
+        case expr::kRad: return a[0] * 0.017453292519943295f;
+        case expr::kNoise: return noise3(a[0], a[1], a[2]);
+        case expr::kFbm: return fbm3(a[0], a[1], a[2]);
+    }
+    return 0;
+}
+
 }  // namespace
+
+void run_program(const Tables& tables, std::uint32_t program, float* slots) {
+    using expr::Op;
+    const Program& p = tables.programs[program];
+    float st[expr::kMaxStack];
+    int sp = 0;
+    for (std::uint32_t pc = p.first; pc < p.first + p.count; ++pc) {
+        const Instr in = tables.code[pc];
+        switch (static_cast<Op>(in.op)) {
+            case Op::Const: st[sp++] = std::bit_cast<float>(in.arg); break;
+            case Op::Load: st[sp++] = slots[in.arg]; break;
+            case Op::Store: slots[in.arg] = st[--sp]; break;
+            case Op::Add: --sp; st[sp - 1] += st[sp]; break;
+            case Op::Sub: --sp; st[sp - 1] -= st[sp]; break;
+            case Op::Mul: --sp; st[sp - 1] *= st[sp]; break;
+            case Op::Div: --sp; st[sp - 1] /= st[sp]; break;
+            case Op::Pow: --sp; st[sp - 1] = std::pow(st[sp - 1], st[sp]); break;
+            case Op::Neg: st[sp - 1] = -st[sp - 1]; break;
+            case Op::Not: st[sp - 1] = truth(st[sp - 1] == 0); break;
+            case Op::Lt: --sp; st[sp - 1] = truth(st[sp - 1] < st[sp]); break;
+            case Op::Gt: --sp; st[sp - 1] = truth(st[sp - 1] > st[sp]); break;
+            case Op::Le: --sp; st[sp - 1] = truth(st[sp - 1] <= st[sp]); break;
+            case Op::Ge: --sp; st[sp - 1] = truth(st[sp - 1] >= st[sp]); break;
+            case Op::Eq: --sp; st[sp - 1] = truth(st[sp - 1] == st[sp]); break;
+            case Op::Ne: --sp; st[sp - 1] = truth(st[sp - 1] != st[sp]); break;
+            case Op::And: --sp; st[sp - 1] = truth(st[sp - 1] != 0 && st[sp] != 0); break;
+            case Op::Or: --sp; st[sp - 1] = truth(st[sp - 1] != 0 || st[sp] != 0); break;
+            case Op::Builtin: {
+                sp -= expr::kBuiltins[in.arg].args;
+                const float v = call_builtin(in.arg, st + sp);
+                st[sp++] = v;
+                break;
+            }
+            case Op::Curve: st[sp - 1] = spline(tables, in.arg, st[sp - 1]); break;
+            case Op::Image: {
+                sp -= 1;
+                const F3 c = picture_at(tables, in.arg, st[sp - 1], st[sp]);
+                st[sp - 1] = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;  // brightness
+                break;
+            }
+        }
+    }
+}
+
+std::uint32_t material_at(const Tables& tables, std::uint32_t surface, const float* p) {
+    const Surface& s = tables.surfaces[surface];
+    // The point as it was before the object was put in its place (Transform::to_local).
+    const F3 d = F3(p) - F3(s.offset);
+    const float z = s.sin_yaw * d.x + s.cos_yaw * d.z;
+    float slots[expr::kMaxSlots];
+    for (std::uint32_t k = s.first; k < s.first + s.count; ++k) {
+        const Region& region = tables.regions[tables.surface_regions[k]];
+        slots[0] = s.cos_yaw * d.x - s.sin_yaw * d.z;
+        slots[1] = d.y;
+        slots[2] = s.mirrored != 0 ? -z : z;
+        run_program(tables, region.program, slots);
+        if (slots[tables.programs[region.program].results] != 0) return region.material;
+    }
+    return s.fallback;
+}
 
 Tables flatten(const Scene& scene) {
     Tables tables;
+    const expr::Tables& read = *scene.materials.tables;
+    for (const expr::Curve& curve : read.curves) {
+        tables.curves.push_back({size_of(tables.curve_points), size_of(curve)});
+        for (const auto& [position, value] : curve)
+            tables.curve_points.push_back({static_cast<float>(position), static_cast<float>(value)});
+    }
+    for (const Picture& picture : read.images) {
+        tables.images.push_back({size_of(tables.pixels), static_cast<std::uint32_t>(picture.width),
+                                 static_cast<std::uint32_t>(picture.height)});
+        tables.pixels.insert(tables.pixels.end(), picture.rgb.begin(), picture.rgb.end());
+    }
+    for (const ::Region& region : scene.materials.regions)
+        tables.regions.push_back({add_program(tables, region.when), static_cast<std::uint32_t>(region.material)});
+
     std::uint32_t id_base = 0;
     for (const ::Part& part : scene.parts) {
         const Mesh& mesh = part.mesh;
         const auto node_base = static_cast<std::uint32_t>(tables.nodes.size());
         const auto triangle_base = static_cast<std::uint32_t>(tables.triangles.size());
+        const std::uint32_t surface_base = size_of(tables.surfaces);
+        for (const Mesh::Shader& shader : mesh.shaders()) {
+            Surface surface{};
+            store(surface.offset, shader.at.offset);
+            surface.cos_yaw = static_cast<float>(shader.at.cos_yaw);
+            surface.sin_yaw = static_cast<float>(shader.at.sin_yaw);
+            surface.mirrored = shader.at.mirrored ? 1 : 0;
+            surface.first = size_of(tables.surface_regions);
+            surface.count = static_cast<std::uint32_t>(shader.count);
+            surface.fallback = static_cast<std::uint32_t>(shader.fallback);
+            for (int k = shader.first; k < shader.first + shader.count; ++k)
+                tables.surface_regions.push_back(static_cast<std::uint32_t>(mesh.shader_regions()[static_cast<std::size_t>(k)]));
+            tables.surfaces.push_back(surface);
+        }
 
         Part flat{};
         flat.root = mesh.nodes().empty() ? kNothing : node_base;
@@ -99,7 +337,7 @@ Tables flatten(const Scene& scene) {
             store(t.p2, mesh.vertex(tri.v[2]));
             t.id = id_base + static_cast<std::uint32_t>(index);
             t.material = static_cast<std::uint32_t>(tri.material);
-            t.regions = tri.shader < 0 ? kNothing : static_cast<std::uint32_t>(tri.shader);
+            t.surface = tri.shader < 0 ? kNothing : surface_base + static_cast<std::uint32_t>(tri.shader);
             tables.triangles.push_back(t);
         }
         id_base += static_cast<std::uint32_t>(mesh.triangle_count());
@@ -153,7 +391,7 @@ Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j) {
 }
 
 FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min) {
-    FirstHit best{kFar, kNothing, 0, 0};
+    FirstHit best{kFar, kNothing, 0, 0, kNothing};
     for (const Part& part : tables.parts) {
         if (part.root == kNothing) continue;
         // The ray as seen by the part at rest.
@@ -198,7 +436,15 @@ FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min) {
                     const float v = dot(direction, qvec) * inv_det;
                     if (v < 0 || u + v > 1) continue;
                     const float t = dot(e2, qvec) * inv_det;
-                    if (t > t_min && t < best.t) best = {t, k, u, v};
+                    if (!(t > t_min && t < best.t)) continue;
+                    std::uint32_t material = tri.material;
+                    if (tri.surface != kNothing) {
+                        float at[3];
+                        store(at, origin + t * direction);
+                        material = material_at(tables, tri.surface, at);
+                        if (material == kNothing) continue;  // hole: the ray goes through
+                    }
+                    best = {t, k, u, v, material};
                 }
                 continue;
             }

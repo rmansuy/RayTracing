@@ -65,6 +65,13 @@ public:
         bool smooth;
     };
 
+    // A surface with regions (see add_shader).
+    struct Shader {
+        Transform at;
+        int first, count;  // its regions, in shader_regions()
+        int fallback;
+    };
+
     struct Node {
         AABB box;
         int left = -1, right = -1;  // children (inner node)
@@ -103,6 +110,8 @@ public:
     const std::vector<Tri>& triangles() const { return tris_; }
     const std::vector<Node>& nodes() const { return nodes_; }
     const std::vector<int>& order() const { return order_; }
+    const std::vector<Shader>& shaders() const { return shaders_; }
+    const std::vector<int>& shader_regions() const { return shader_regions_; }
 
     // Call once after all geometry is added: computes smooth normals and builds the BVH.
     void finalize();
@@ -116,12 +125,6 @@ public:
 
 private:
     static constexpr int kStackSize = 96;
-
-    struct Shader {
-        Transform at;
-        int first, count;  // its regions, in shader_regions_
-        int fallback;
-    };
 
     // Material at the point p of a surface with regions, or -1 for a hole.
     int material_at(const Shader& shader, const Point3& p, const Materials& materials) const {
