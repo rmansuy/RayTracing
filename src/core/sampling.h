@@ -3,12 +3,38 @@
 // Random numbers and random directions used by the Monte Carlo rendering.
 
 #include <cmath>
-#include <random>
+#include <cstdint>
 
 #include "core/math.h"
 #include "core/vec3.h"
 
-using Rng = std::mt19937;
+// Small random number generator (PCG32, by M. O'Neill: www.pcg-random.org). Its whole
+// state is two numbers, so every sample of every pixel can have its own: samples can
+// then be computed in any order, on any processor, and give the same picture.
+struct Rng {
+    using result_type = std::uint32_t;
+
+    // `stream` picks one of many unrelated sequences, `seed` where to start in it.
+    explicit Rng(std::uint64_t seed, std::uint64_t stream = 0) : step_((stream << 1) | 1) {
+        (*this)();
+        state_ += seed;
+        (*this)();
+    }
+
+    // Next number, from 0 to 2^32 - 1.
+    std::uint32_t operator()() {
+        const std::uint64_t old = state_;
+        state_ = old * 6364136223846793005ULL + step_;
+        const auto mixed = static_cast<std::uint32_t>(((old >> 18) ^ old) >> 27);
+        const auto turn = static_cast<std::uint32_t>(old >> 59);
+        return (mixed >> turn) | (mixed << ((32 - turn) & 31));
+    }
+
+    bool operator==(const Rng&) const = default;
+
+private:
+    std::uint64_t state_ = 0, step_;
+};
 
 inline double random_double(Rng& rng) { return rng() * (1.0 / 4294967296.0); }  // in [0, 1)
 

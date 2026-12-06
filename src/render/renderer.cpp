@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <mutex>
 #include <thread>
@@ -35,20 +36,19 @@ RenderResult render_image(const World& world, const Camera& camera, int width, i
     std::mutex progress_mutex;
     auto worker = [&] {
         for (int j; (j = next_row.fetch_add(1)) < height;) {
-            Rng rng{static_cast<Rng::result_type>(1000 + j)};
             for (int i = 0; i < width; ++i) {
                 Color sum{0, 0, 0};
                 Guide seen;          // sums over the samples that met a surface
                 int on_surface = 0;
                 double sum_l = 0, sum_l2 = 0;
                 for (int s = 0; s < samples_per_pixel; ++s) {
+                    // Each sample of each pixel has its own random numbers.
+                    Rng rng{static_cast<std::uint64_t>(s), static_cast<std::uint64_t>(j) * width + i};
                     double du = random_double(rng), dv = random_double(rng);
                     if (s < grid * grid) {
                         du = (s % grid + du) / grid;
                         dv = (s / grid + dv) / grid;
                     }
-                    // The lens point is drawn before the moment of the exposure (same random
-                    // sequence as always: images stay identical from one version to the next).
                     Ray ray = camera.ray(i, j, du, dv, 0.0, rng);
                     // Each sample is taken at its own moment of the exposure, spread evenly.
                     ray.time = (s * 7919LL % samples_per_pixel + random_double(rng)) / samples_per_pixel - 0.5;

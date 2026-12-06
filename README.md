@@ -87,7 +87,7 @@ To print the value of a formula written with the names defined in the scene:
 - **Camera**: depth of field and motion blur: objects can slide (`shift`) or spin (`spin`) during the exposure.
 - **Image**: edge-preserving denoiser, exposure, bloom around bright lights, diffraction star rays, "HDR photo" look (local contrast, saturation), film-like tone curve.
 - **Lens and film defects**: vignetting, chromatic aberration and film grain, all adjustable.
-- **Rendering**: multithreaded on every core, and deterministic: the same scene always gives the same image (fixed random seed per row).
+- **Rendering**: multithreaded on every core, and deterministic: the same scene always gives the same image (every sample of every pixel has its own random numbers, from a small PCG32 generator).
 
 The two photo textures in [`data/textures/`](data/textures) (road surface and concrete wall) come from [Poly Haven](https://polyhaven.com) and are in the public domain (CC0).
 

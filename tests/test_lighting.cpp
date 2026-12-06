@@ -177,3 +177,45 @@ TEST_CASE("The denoiser tames isolated bright dots on noisy pixels", "[image][de
     denoise(image, guides, variance, 1.0, 3);
     CHECK(image.at(8, 8).x < 1);
 }
+
+TEST_CASE("The random number generator is the published PCG32", "[sampling][rng]") {
+    // First numbers of the reference program of pcg-random.org (seed 42, stream 54).
+    Rng rng(42, 54);
+    const std::uint32_t expected[] = {0xa15c02b7u, 0x7b47f409u, 0xba1d3330u, 0x83d2f293u, 0xbfa4784bu, 0xcbed606eu};
+    for (const std::uint32_t value : expected) CHECK(rng() == value);
+
+    // The same seed and stream give the same numbers; another stream, others.
+    Rng a(7, 3), b(7, 3), other_stream(7, 4), other_seed(8, 3);
+    CHECK(a == b);
+    int same_stream = 0, same_seed = 0;
+    for (int i = 0; i < 1000; ++i) {
+        const std::uint32_t value = a();
+        REQUIRE(b() == value);
+        if (other_stream() == value) ++same_stream;
+        if (other_seed() == value) ++same_seed;
+    }
+    CHECK(same_stream == 0);
+    CHECK(same_seed == 0);
+    CHECK_FALSE(a == other_stream);
+}
+
+TEST_CASE("Random numbers are spread evenly, also across neighbouring streams", "[sampling][rng]") {
+    // The first number of each of many streams, as the samples of a picture use them.
+    const int buckets = 16, count = 160000;
+    int in_bucket[16] = {};
+    double sum = 0, sum_products = 0, previous = 0.5;
+    for (int i = 0; i < count; ++i) {
+        Rng rng(static_cast<std::uint64_t>(i % 16), static_cast<std::uint64_t>(i / 16));
+        const double v = random_double(rng);
+        REQUIRE(v >= 0);
+        REQUIRE(v < 1);
+        ++in_bucket[static_cast<int>(v * buckets)];
+        sum += v;
+        sum_products += (v - 0.5) * (previous - 0.5);
+        previous = v;
+    }
+    CHECK_THAT(sum / count, WithinAbs(0.5, 0.004));
+    for (const int n : in_bucket) CHECK(std::abs(n - count / buckets) < 400);  // about 4 standard deviations
+    // A number tells nothing about the one of the next stream (covariance near 0).
+    CHECK_THAT(sum_products / count, WithinAbs(0, 0.001));
+}
