@@ -37,6 +37,25 @@ struct Triangle {
     std::uint32_t surface;  // kNothing, or the surface with regions it belongs to
 };
 
+// What the triangle of the same number looks like at its three corners.
+struct Corners {
+    float n0[3];
+    std::uint32_t smooth;  // 0: flat, the normals of the corners are not used
+    float n1[3];
+    std::uint32_t unused = 0;
+    float n2[3];
+    std::uint32_t unused2 = 0;
+};
+
+// A material (see Material); only what the graphics processor uses so far.
+struct Material {
+    float albedo[3];
+    std::uint32_t type;  // Material::Type
+    std::uint32_t bump;  // formula of the relief, or kNothing
+    float bump_step;
+    std::uint32_t unused[2] = {0, 0};
+};
+
 // Objects that stand still or move together (see Part and Motion).
 struct Part {
     std::uint32_t root;  // first node of its tree
@@ -100,6 +119,8 @@ struct Tables {
     std::vector<Node> nodes;
     std::vector<Triangle> triangles;
     std::vector<Part> parts;
+    std::vector<Corners> corners;  // one for each triangle
+    std::vector<Material> materials;
     // Formulas and what they read.
     std::vector<Instr> code;
     std::vector<Program> programs;
@@ -142,11 +163,25 @@ struct FirstHit {
     std::uint32_t triangle;  // its place in the table of triangles, or kNothing
     float u, v;              // where in the triangle
     std::uint32_t material;  // the one of the triangle, or of the region the point is in
+    std::uint32_t part;      // the part the triangle belongs to
+};
+
+// The surface where a ray lands (see Hit).
+struct SurfaceHit {
+    float t;
+    std::uint32_t triangle;  // kNothing: the ray meets nothing, the rest means nothing
+    std::uint32_t material;
+    std::uint32_t front;     // 1 if the ray hit the outside of the surface
+    float point[3];
+    float unused = 0;
+    float normal[3];         // unit, facing against the ray, tilted by the relief of the material
+    float unused2 = 0;
 };
 
 // The shaders read these tables byte for byte.
 static_assert(sizeof(Node) == 32 && sizeof(Triangle) == 48 && sizeof(Part) == 64 && sizeof(View) == 112 &&
-              sizeof(FirstHit) == 20 && sizeof(Instr) == 8 && sizeof(Program) == 16 && sizeof(Region) == 8 &&
+              sizeof(FirstHit) == 24 && sizeof(SurfaceHit) == 48 && sizeof(Corners) == 48 &&
+              sizeof(Material) == 32 && sizeof(Instr) == 8 && sizeof(Program) == 16 && sizeof(Region) == 8 &&
               sizeof(Surface) == 48 && sizeof(CurveRange) == 8 && sizeof(ImageRange) == 16 && sizeof(Point2) == 8);
 
 Tables flatten(const Scene& scene);
@@ -166,5 +201,9 @@ std::uint32_t material_at(const Tables& tables, std::uint32_t surface, const flo
 // First triangle met by the ray, walking the tables exactly as the shader does. The
 // holes cut by the regions let the ray through.
 FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min);
+
+// The same with what the surface is like there: where the ray lands, the normal (smoothed
+// between the corners of the triangle, tilted by the relief), the side that was hit.
+SurfaceHit surface_hit(const Tables& tables, const Ray& ray, float t_min);
 
 }  // namespace gpu

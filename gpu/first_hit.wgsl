@@ -1,5 +1,6 @@
-// For one sample of every pixel: the ray of the camera, and the first triangle it meets.
-// Follows gpu::camera_ray and gpu::first_hit (src/gpu/tables.cpp) step by step; the
+// For one sample of every pixel: the ray of the camera, the first triangle it meets and
+// what the surface is like there. Follows gpu::camera_ray, gpu::first_hit and
+// gpu::surface_hit (src/gpu/tables.cpp) step by step; the
 // tables are the ones of src/gpu/tables.h. Needs rng.wgsl and formula.wgsl before it.
 
 const LEAF = 0x80000000u;
@@ -26,13 +27,20 @@ struct Part {
     center: vec3f, unused3: f32,
 }
 struct Ray { origin: vec3f, direction: vec3f, time: f32 }
-struct FirstHit { t: f32, triangle: u32, u: f32, v: f32, material: u32 }
+struct FirstHit { t: f32, triangle: u32, u: f32, v: f32, material: u32, part: u32 }
+struct SurfaceHit {
+    t: f32, triangle: u32, material: u32, front: u32,
+    point: vec3f,
+    normal: vec3f,
+}
+struct Corners { n0: vec3f, smoothed: u32, n1: vec3f, unused: u32, n2: vec3f, unused2: u32 }
+struct Material { albedo: vec3f, kind: u32, bump: u32, bump_step: f32 }
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
 @group(0) @binding(3) var<storage, read> parts: array<Part>;
-@group(0) @binding(4) var<storage, read_write> hits: array<FirstHit>;
+@group(0) @binding(4) var<storage, read_write> hits: array<SurfaceHit>;
 @group(0) @binding(5) var<storage, read> code: array<Instr>;
 @group(0) @binding(6) var<storage, read> programs: array<Program>;
 @group(0) @binding(7) var<storage, read> regions: array<Region>;
@@ -42,6 +50,8 @@ struct FirstHit { t: f32, triangle: u32, u: f32, v: f32, material: u32 }
 @group(0) @binding(11) var<storage, read> curve_points: array<vec2f>;
 @group(0) @binding(12) var<storage, read> images: array<ImageRange>;
 @group(0) @binding(13) var<storage, read> pixels: array<f32>;
+@group(0) @binding(14) var<storage, read> corners: array<Corners>;
+@group(0) @binding(15) var<storage, read> materials: array<Material>;
 
 fn camera_ray(i: u32, j: u32) -> Ray {
     var rng = rng_start(view.sample, j * view.width + i);
@@ -95,25 +105,34 @@ fn enters(index: u32, origin: vec3f, inv_dir: vec3f, t_min_in: f32, t_max_in: f3
     return t_min;
 }
 
-fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
-    var best = FirstHit(FAR, NOTHING, 0.0, 0.0, NOTHING);
+fn unit(v: vec3f) -> vec3f { return (1.0 / sqrt(dot(v, v))) * v; }
+
+// The ray as seen by a part at rest (its time is kept).
+fn to_rest(p: u32, ray: Ray) -> Ray {
+    let part = parts[p];
+    var origin = ray.origin;
+    var direction = ray.direction;
+    if (part.moving != 0u) {
+        origin = origin - ray.time * part.shift;
+        if (part.angle != 0.0) {
+            origin = part.center + turned(origin - part.center, part.axis, -part.angle * ray.time);
+            direction = turned(direction, part.axis, -part.angle * ray.time);
+        }
+    }
+    return Ray(origin, direction, ray.time);
+}
+
+fn first_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> FirstHit {
+    var best = FirstHit(FAR, NOTHING, 0.0, 0.0, NOTHING, 0u);
     var stack_node: array<u32, STACK_SIZE>;
     var stack_t: array<f32, STACK_SIZE>;
-    var scratch: Scratch;
     let part_count = arrayLength(&parts);
     for (var p = 0u; p < part_count; p++) {
         let part = parts[p];
         if (part.root == NOTHING) { continue; }
-        // The ray as seen by the part at rest.
-        var origin = ray.origin;
-        var direction = ray.direction;
-        if (part.moving != 0u) {
-            origin = origin - ray.time * part.shift;
-            if (part.angle != 0.0) {
-                origin = part.center + turned(origin - part.center, part.axis, -part.angle * ray.time);
-                direction = turned(direction, part.axis, -part.angle * ray.time);
-            }
-        }
+        let rest = to_rest(p, ray);
+        let origin = rest.origin;
+        let direction = rest.direction;
         let inv_dir = vec3f(1.0) / direction;
 
         let t_root = enters(part.root, origin, inv_dir, t_min, best.t);
@@ -147,10 +166,10 @@ fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
                     var material = triangles[k].material;
                     let surface = triangles[k].surface;
                     if (surface != NOTHING) {
-                        material = material_at(surface, origin + t * direction, &scratch);
+                        material = material_at(surface, origin + t * direction, scratch);
                         if (material == NOTHING) { continue; }  // hole: the ray goes through
                     }
-                    best = FirstHit(t, k, u, v, material);
+                    best = FirstHit(t, k, u, v, material, p);
                 }
                 continue;
             }
@@ -179,8 +198,64 @@ fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
     return best;
 }
 
+// Height of the relief of a material at the point p.
+fn relief(program: u32, p: vec3f, scratch: ptr<function, Scratch>) -> f32 {
+    (*scratch).slots[0] = p.x;
+    (*scratch).slots[1] = p.y;
+    (*scratch).slots[2] = p.z;
+    run_program(program, scratch);
+    return (*scratch).slots[programs[program].results];
+}
+
+// Normal n tilted by the relief around the point p, for a ray arriving along `dir`.
+fn bumped_normal(program: u32, e: f32, p: vec3f, n: vec3f, dir: vec3f, scratch: ptr<function, Scratch>) -> vec3f {
+    let h = relief(program, p, scratch);
+    var slope = vec3f((relief(program, p + vec3f(e, 0.0, 0.0), scratch) - h) / e,
+                      (relief(program, p + vec3f(0.0, e, 0.0), scratch) - h) / e,
+                      (relief(program, p + vec3f(0.0, 0.0, e), scratch) - h) / e);
+    slope = slope - dot(slope, n) * n;  // keep only the slope along the surface
+    let tilted = n - slope;
+    if (!(dot(tilted, tilted) > 1e-12)) { return n; }
+    let b = unit(tilted);
+    return select(n, b, dot(b, dir) < 0.0);  // never tilted away from the viewer
+}
+
+fn surface_hit(ray: Ray, t_min: f32) -> SurfaceHit {
+    var scratch: Scratch;
+    let first = first_hit(ray, t_min, &scratch);
+    var hit = SurfaceHit(first.t, first.triangle, first.material, 0u, vec3f(0.0), vec3f(0.0));
+    if (first.triangle == NOTHING) { return hit; }
+
+    let part = parts[first.part];
+    let rest = to_rest(first.part, ray);
+    let p0 = triangles[first.triangle].p0;
+    let geometric = unit(cross(triangles[first.triangle].p1 - p0, triangles[first.triangle].p2 - p0));
+    var n = geometric;
+    let c = corners[first.triangle];
+    if (c.smoothed != 0u) {
+        let interp = (1.0 - first.u - first.v) * c.n0 + first.u * c.n1 + first.v * c.n2;
+        if (dot(interp, interp) > 1e-12) { n = unit(interp); }
+    }
+    let front = dot(rest.direction, geometric) < 0.0;
+    // The smoothed normal is put on the side the ray comes from; where it still looks
+    // away from the ray (grazing hits), the true normal of the triangle is used.
+    let facing = select(-geometric, geometric, front);
+    if (dot(n, facing) < 0.0) { n = -n; }
+    if (dot(rest.direction, n) >= 0.0) { n = facing; }
+    let m = materials[first.material];
+    if (m.bump != NOTHING) {
+        n = bumped_normal(m.bump, m.bump_step, rest.origin + first.t * rest.direction, n, unit(rest.direction), &scratch);
+    }
+    // Back to the world, for a part that moves.
+    if (part.moving != 0u && part.angle != 0.0) { n = turned(n, part.axis, part.angle * ray.time); }
+    hit.front = u32(front);
+    hit.point = ray.origin + first.t * ray.direction;
+    hit.normal = n;
+    return hit;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= view.width || id.y >= view.height) { return; }
-    hits[id.y * view.width + id.x] = first_hit(camera_ray(id.x, id.y), view.t_min);
+    hits[id.y * view.width + id.x] = surface_hit(camera_ray(id.x, id.y), view.t_min);
 }

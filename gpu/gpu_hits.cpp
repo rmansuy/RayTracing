@@ -1,9 +1,9 @@
 // First step of the renderer on the graphics processor: for a few samples of every pixel
-// of a scene, the graphics processor makes the ray of the camera and finds the first
-// triangle it meets (gpu/first_hit.wgsl). The same is done here by walking the same
+// of a scene, the graphics processor makes the ray of the camera, finds the first
+// triangle it meets and what the surface is like there (gpu/first_hit.wgsl). The same is done here by walking the same
 // tables (src/gpu/tables.cpp), and the two are compared. Writes a picture of what the
 // graphics processor found: every surface in the plain color of its material, brighter
-// when it faces the camera.
+// where its normal faces the camera.
 //
 // Usage: gpu_hits [scene.txt] [output.ppm] [width] [samples]
 
@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,14 +34,7 @@ double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-// How much the triangle faces the ray: 1 face-on, 0 edge-on.
-double facing(const gpu::Triangle& tri, const gpu::Ray& ray) {
-    const Vec3 p0{tri.p0[0], tri.p0[1], tri.p0[2]};
-    const Vec3 n = cross(Vec3{tri.p1[0], tri.p1[1], tri.p1[2]} - p0, Vec3{tri.p2[0], tri.p2[1], tri.p2[2]} - p0);
-    const Vec3 d{ray.direction[0], ray.direction[1], ray.direction[2]};
-    const double lengths = std::sqrt(n.length_squared() * d.length_squared());
-    return lengths > 0 ? std::fabs(dot(n, d)) / lengths : 0;
-}
+Vec3 normal_of(const gpu::SurfaceHit& hit) { return {hit.normal[0], hit.normal[1], hit.normal[2]}; }
 
 int run(int argc, char* argv[]) {
     const char* scene_path = argc > 1 ? argv[1] : "data/scene.txt";
@@ -78,7 +72,7 @@ int run(int argc, char* argv[]) {
     if (!pipeline) return 1;
 
     const WGPUBuffer view_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Uniform, sizeof view, &view);
-    const std::uint64_t hit_bytes = pixels * sizeof(gpu::FirstHit);
+    const std::uint64_t hit_bytes = pixels * sizeof(gpu::SurfaceHit);
     const WGPUBuffer hits_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, hit_bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, hit_bytes);
     const WGPUBindGroup group =
@@ -88,11 +82,12 @@ int run(int argc, char* argv[]) {
                    gpu::make_table(*device, tables.programs), gpu::make_table(*device, tables.regions),
                    gpu::make_table(*device, tables.surfaces), gpu::make_table(*device, tables.surface_regions),
                    gpu::make_table(*device, tables.curves), gpu::make_table(*device, tables.curve_points),
-                   gpu::make_table(*device, tables.images), gpu::make_table(*device, tables.pixels)});
+                   gpu::make_table(*device, tables.images), gpu::make_table(*device, tables.pixels),
+                   gpu::make_table(*device, tables.corners), gpu::make_table(*device, tables.materials)});
     if (gpu::failed || !group) return 1;
 
     const auto groups_x = static_cast<std::uint32_t>((width + 7) / 8), groups_y = static_cast<std::uint32_t>((height + 7) / 8);
-    std::vector<gpu::FirstHit> found;
+    std::vector<gpu::SurfaceHit> found;
     // A first run that is not counted: the shader is only made ready when first used.
     gpu::run(*device, pipeline, group, groups_x, groups_y, hits_buffer, copy);
     if (!gpu::read_back(*device, copy, found)) return 1;
@@ -100,10 +95,11 @@ int run(int argc, char* argv[]) {
 
     const std::size_t material_count = world.objects.materials.list.size();
     Image picture(width, height);
-    std::size_t same = 0, close = 0, other = 0, met = 0;
+    std::size_t same = 0, close = 0, other = 0, met = 0, tilted = 0, very_tilted = 0;
+    std::size_t engine_hits = 0, engine_other = 0, engine_tilted = 0, engine_very_tilted = 0;
     double gpu_seconds = 0, cpu_seconds = 0, worst_gap = 0;
     const unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<gpu::FirstHit> expected(pixels);
+    std::vector<gpu::SurfaceHit> expected(pixels);
 
     for (int s = 0; s < samples; ++s) {
         view.sample = static_cast<std::uint32_t>(s);
@@ -120,7 +116,7 @@ int run(int argc, char* argv[]) {
         auto worker = [&] {
             for (int j; (j = next_row.fetch_add(1)) < height;)
                 for (int i = 0; i < width; ++i)
-                    expected[static_cast<std::size_t>(j) * width + i] = gpu::first_hit(
+                    expected[static_cast<std::size_t>(j) * width + i] = gpu::surface_hit(
                         tables, gpu::camera_ray(view, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j)),
                         view.t_min);
         };
@@ -129,22 +125,61 @@ int run(int argc, char* argv[]) {
         for (auto& t : threads) t.join();
         cpu_seconds += seconds_since(cpu_start);
 
+        // Once, the engine itself (double precision) on the same rays: what single
+        // precision costs.
+        if (s == 0) {
+            std::atomic<int> row{0};
+            std::atomic<std::size_t> hit_count{0}, missed{0}, a_bit{0}, a_lot{0};
+            auto engine_worker = [&] {
+                for (int j; (j = row.fetch_add(1)) < height;)
+                    for (int i = 0; i < width; ++i) {
+                        const gpu::Ray flat = gpu::camera_ray(view, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j));
+                        const Ray ray{{flat.origin[0], flat.origin[1], flat.origin[2]},
+                                      {flat.direction[0], flat.direction[1], flat.direction[2]},
+                                      flat.time};
+                        const auto hit = closest_hit(world, ray);
+                        const gpu::SurfaceHit& c = expected[static_cast<std::size_t>(j) * width + i];
+                        if (hit) ++hit_count;
+                        if (hit.has_value() != (c.triangle != gpu::kNothing) ||
+                            (hit && (static_cast<std::uint32_t>(hit->material) != c.material || hit->front_face != (c.front != 0)))) {
+                            ++missed;
+                        } else if (hit) {
+                            const double turn = (hit->normal - normal_of(c)).length();
+                            if (turn > 0.01) ++a_bit;
+                            if (turn > 0.1) ++a_lot;
+                        }
+                    }
+            };
+            std::vector<std::thread> engine_threads;
+            for (unsigned t = 0; t < thread_count; ++t) engine_threads.emplace_back(engine_worker);
+            for (auto& t : engine_threads) t.join();
+            engine_hits = hit_count;
+            engine_other = missed;
+            engine_tilted = a_bit;
+            engine_very_tilted = a_lot;
+        }
+
         for (std::size_t p = 0; p < pixels; ++p) {
-            const gpu::FirstHit& g = found[p];
-            const gpu::FirstHit& c = expected[p];
-            if (g.triangle == c.triangle && g.material == c.material && g.t == c.t && g.u == c.u && g.v == c.v) {
-                ++same;
-            } else if (g.triangle == c.triangle && g.material == c.material) {
-                ++close;  // same triangle, numbers rounded another way
-                worst_gap = std::max(worst_gap, std::fabs(static_cast<double>(g.t) - c.t) / std::max(1e-30, std::fabs(static_cast<double>(c.t))));
-            } else {
+            const gpu::SurfaceHit& g = found[p];
+            const gpu::SurfaceHit& c = expected[p];
+            if (g.triangle != c.triangle || g.material != c.material || g.front != c.front) {
                 ++other;
+            } else if (g.t == c.t && std::memcmp(g.point, c.point, sizeof g.point) == 0 &&
+                       std::memcmp(g.normal, c.normal, sizeof g.normal) == 0) {
+                ++same;
+            } else {
+                ++close;  // same surface, numbers rounded another way
+                worst_gap = std::max(worst_gap, std::fabs(static_cast<double>(g.t) - c.t) / std::max(1e-30, std::fabs(static_cast<double>(c.t))));
+                const double turn = (normal_of(g) - normal_of(c)).length();
+                if (turn > 0.01) ++tilted;
+                if (turn > 0.1) ++very_tilted;
             }
             if (g.triangle != gpu::kNothing && g.triangle < tables.triangles.size()) {
                 ++met;
                 const auto i = static_cast<std::uint32_t>(p % static_cast<std::size_t>(width));
                 const auto j = static_cast<std::uint32_t>(p / static_cast<std::size_t>(width));
-                const double light = 0.1 + 0.9 * facing(tables.triangles[g.triangle], gpu::camera_ray(view, i, j));
+                const gpu::Ray ray = gpu::camera_ray(view, i, j);
+                const double light = 0.1 + 0.9 * std::fabs(dot(normal_of(g), unit_vector(Vec3{ray.direction[0], ray.direction[1], ray.direction[2]})));
                 const Color& color = world.objects.materials[static_cast<int>(std::min<std::size_t>(g.material, material_count - 1))].albedo;
                 // Lamps and glass have colors of their own range: kept visible.
                 picture[p] += light * (0.15 * Color{1, 1, 1} + 0.85 * color / std::max(1.0, brightest(color))) / samples;
@@ -159,9 +194,17 @@ int run(int argc, char* argv[]) {
                 rays / gpu_seconds / 1e6);
     std::printf("Processor, %u threads, same tables: %.3f s (%.1f million rays/s)\n", thread_count, cpu_seconds,
                 rays / cpu_seconds / 1e6);
-    std::printf("Same triangle and material, same numbers to the last digit: %zu (%.3f %%)\n", same, 100.0 * static_cast<double>(same) / rays);
-    std::printf("Same triangle and material, numbers rounded another way: %zu (largest gap in distance: %.1e of it)\n", close, worst_gap);
-    std::printf("Another triangle or material: %zu (%.4f %%)\n", other, 100.0 * static_cast<double>(other) / rays);
+    std::printf("Same surface, same numbers to the last digit: %zu (%.3f %%)\n", same, 100.0 * static_cast<double>(same) / rays);
+    std::printf("Same surface, numbers rounded another way: %zu (largest gap in distance: %.1e of it)\n", close, worst_gap);
+    std::printf("  of which normals more than 0.01 apart: %zu (%.3f %%), more than 0.1 apart: %zu (%.4f %%)\n", tilted,
+                100.0 * static_cast<double>(tilted) / rays, very_tilted, 100.0 * static_cast<double>(very_tilted) / rays);
+    std::printf("Another triangle, material or side: %zu (%.4f %%)\n", other, 100.0 * static_cast<double>(other) / rays);
+
+    const double per_hit = 100.0 / static_cast<double>(std::max<std::size_t>(1, engine_hits));
+    std::printf("Single precision against the engine (first sample, %zu hits): another surface %.4f %%, normals more\n"
+                "  than 0.01 apart %.3f %%, more than 0.1 apart %.3f %%\n",
+                engine_hits, per_hit * static_cast<double>(engine_other), per_hit * static_cast<double>(engine_tilted),
+                per_hit * static_cast<double>(engine_very_tilted));
 
     if (!write_ppm(output, picture)) {
         std::fprintf(stderr, "cannot open %s for writing\n", output);

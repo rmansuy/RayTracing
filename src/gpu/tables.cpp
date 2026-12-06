@@ -44,6 +44,19 @@ F3 turned(const F3& v, const F3& axis, float angle) {
     return c * v + s * cross(axis, v) + ((1 - c) * dot(axis, v)) * axis;
 }
 
+F3 unit(const F3& v) { return (1 / std::sqrt(dot(v, v))) * v; }
+
+// The ray as seen by the part at rest.
+void to_rest(const Part& part, const Ray& ray, F3& origin, F3& direction) {
+    if (part.moving == 0) return;
+    origin = origin - ray.time * F3(part.shift);
+    if (part.angle != 0) {
+        const F3 axis(part.axis), center(part.center);
+        origin = center + turned(origin - center, axis, -part.angle * ray.time);
+        direction = turned(direction, axis, -part.angle * ray.time);
+    }
+}
+
 // Distance at which the ray enters the box, or -1 if it misses it between t_min and t_max.
 float enters(const Node& node, const F3& origin, const F3& inv_dir, float t_min, float t_max) {
     for (int i = 0; i < 3; ++i) {
@@ -283,6 +296,14 @@ Tables flatten(const Scene& scene) {
                                  static_cast<std::uint32_t>(picture.height)});
         tables.pixels.insert(tables.pixels.end(), picture.rgb.begin(), picture.rgb.end());
     }
+    for (const ::Material& m : scene.materials.list) {
+        Material flat{};
+        store(flat.albedo, m.albedo);
+        flat.type = static_cast<std::uint32_t>(m.type);
+        flat.bump = m.bump ? add_program(tables, m.bump) : kNothing;
+        flat.bump_step = static_cast<float>(m.bump_step);
+        tables.materials.push_back(flat);
+    }
     for (const ::Region& region : scene.materials.regions)
         tables.regions.push_back({add_program(tables, region.when), static_cast<std::uint32_t>(region.material)});
 
@@ -339,6 +360,14 @@ Tables flatten(const Scene& scene) {
             t.material = static_cast<std::uint32_t>(tri.material);
             t.surface = tri.shader < 0 ? kNothing : surface_base + static_cast<std::uint32_t>(tri.shader);
             tables.triangles.push_back(t);
+            Corners c{};
+            c.smooth = tri.smooth ? 1 : 0;
+            if (tri.smooth) {
+                store(c.n0, mesh.normals()[static_cast<std::size_t>(tri.v[0])]);
+                store(c.n1, mesh.normals()[static_cast<std::size_t>(tri.v[1])]);
+                store(c.n2, mesh.normals()[static_cast<std::size_t>(tri.v[2])]);
+            }
+            tables.corners.push_back(c);
         }
         id_base += static_cast<std::uint32_t>(mesh.triangle_count());
     }
@@ -391,19 +420,12 @@ Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j) {
 }
 
 FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min) {
-    FirstHit best{kFar, kNothing, 0, 0, kNothing};
-    for (const Part& part : tables.parts) {
+    FirstHit best{kFar, kNothing, 0, 0, kNothing, 0};
+    for (std::uint32_t part_index = 0; part_index < size_of(tables.parts); ++part_index) {
+        const Part& part = tables.parts[part_index];
         if (part.root == kNothing) continue;
-        // The ray as seen by the part at rest.
         F3 origin(ray.origin), direction(ray.direction);
-        if (part.moving != 0) {
-            origin = origin - ray.time * F3(part.shift);
-            if (part.angle != 0) {
-                const F3 axis(part.axis), center(part.center);
-                origin = center + turned(origin - center, axis, -part.angle * ray.time);
-                direction = turned(direction, axis, -part.angle * ray.time);
-            }
-        }
+        to_rest(part, ray, origin, direction);
         const F3 inv_dir{1 / direction.x, 1 / direction.y, 1 / direction.z};
 
         std::uint32_t stack_node[kStackSize];
@@ -444,7 +466,7 @@ FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min) {
                         material = material_at(tables, tri.surface, at);
                         if (material == kNothing) continue;  // hole: the ray goes through
                     }
-                    best = {t, k, u, v, material};
+                    best = {t, k, u, v, material, part_index};
                 }
                 continue;
             }
@@ -467,6 +489,73 @@ FirstHit first_hit(const Tables& tables, const Ray& ray, float t_min) {
         }
     }
     return best;
+}
+
+namespace {
+
+// Height of the relief of a material at the point p.
+float relief(const Tables& tables, std::uint32_t program, const F3& p, float* slots) {
+    slots[0] = p.x;
+    slots[1] = p.y;
+    slots[2] = p.z;
+    run_program(tables, program, slots);
+    return slots[tables.programs[program].results];
+}
+
+// Normal n tilted by the relief around the point p, for a ray arriving along `dir`
+// (as Material::bumped_normal).
+F3 bumped_normal(const Tables& tables, const Material& m, const F3& p, const F3& n, const F3& dir) {
+    float slots[expr::kMaxSlots];
+    const float e = m.bump_step, h = relief(tables, m.bump, p, slots);
+    F3 slope{(relief(tables, m.bump, p + F3{e, 0, 0}, slots) - h) / e,
+             (relief(tables, m.bump, p + F3{0, e, 0}, slots) - h) / e,
+             (relief(tables, m.bump, p + F3{0, 0, e}, slots) - h) / e};
+    slope = slope - dot(slope, n) * n;  // keep only the slope along the surface
+    const F3 tilted = n - slope;
+    if (!(dot(tilted, tilted) > 1e-12f)) return n;
+    const F3 b = unit(tilted);
+    return dot(b, dir) < 0 ? b : n;  // never tilted away from the viewer
+}
+
+}  // namespace
+
+SurfaceHit surface_hit(const Tables& tables, const Ray& ray, float t_min) {
+    const FirstHit first = first_hit(tables, ray, t_min);
+    SurfaceHit hit{};
+    hit.t = first.t;
+    hit.triangle = first.triangle;
+    hit.material = first.material;
+    if (first.triangle == kNothing) return hit;
+
+    const Part& part = tables.parts[first.part];
+    F3 origin(ray.origin), direction(ray.direction);
+    to_rest(part, ray, origin, direction);
+
+    // As the end of Mesh::intersect.
+    const Triangle& tri = tables.triangles[first.triangle];
+    const Corners& corners = tables.corners[first.triangle];
+    const F3 p0(tri.p0);
+    const F3 geometric = unit(cross(F3(tri.p1) - p0, F3(tri.p2) - p0));
+    F3 n = geometric;
+    if (corners.smooth != 0) {
+        const F3 interp = (1 - first.u - first.v) * F3(corners.n0) + first.u * F3(corners.n1) + first.v * F3(corners.n2);
+        if (dot(interp, interp) > 1e-12f) n = unit(interp);
+    }
+    const bool front = dot(direction, geometric) < 0;
+    // The smoothed normal is put on the side the ray comes from; where it still looks
+    // away from the ray (grazing hits), the true normal of the triangle is used.
+    const F3 facing = front ? geometric : -1.0f * geometric;
+    if (dot(n, facing) < 0) n = -1.0f * n;
+    if (dot(direction, n) >= 0) n = facing;
+    const Material& m = tables.materials[first.material];
+    if (m.bump != kNothing) n = bumped_normal(tables, m, origin + first.t * direction, n, unit(direction));
+
+    // Back to the world, for a part that moves.
+    if (part.moving != 0 && part.angle != 0) n = turned(n, F3(part.axis), part.angle * ray.time);
+    hit.front = front ? 1 : 0;
+    store(hit.point, F3(ray.origin) + first.t * F3(ray.direction));
+    store(hit.normal, n);
+    return hit;
 }
 
 }  // namespace gpu

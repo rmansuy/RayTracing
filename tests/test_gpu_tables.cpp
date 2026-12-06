@@ -257,3 +257,63 @@ TEST_CASE("Walking the tables cuts the holes and picks the materials of the regi
     CHECK(through_holes > 100);
     CHECK(differ < count / 200);  // edges of triangles and of regions
 }
+
+TEST_CASE("The surface found by walking the tables is the one of the engine", "[gpu][surface]") {
+    // A smooth ball with a relief, a flat box that slides and spins, a ball seen from inside.
+    std::size_t triangles = 0;
+    const World world = build_world(
+        load_text(kMinimalScene +
+                  "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
+                  "[material rough]\ntype = diffuse\ncolor = 0.5 0.5 0.5\nbump = 0.01 * noise(6 * x, 6 * y, 6 * z)\n"
+                  "bump_step = 0.001\n"
+                  "[motion slide]\nshift = 0.4 0.1 0\nspin = 30\naxis = 0 1 0\n"
+                  "[region window]\nwhen = z > 0.6\nmaterial = hole\n"
+                  "[ellipsoid ball]\ncenter = -1.5 0 0\nradii = 1 0.8 1\nmaterial = rough\n"
+                  "[ellipsoid shell]\ncenter = 0.2 1.6 0\nradii = 0.7 0.7 0.7\nmaterial = white\nregions = window\n"
+                  "[box crate]\nmin = 0.8 -0.6 -0.6\nmax = 2 0.6 0.6\nmaterial = white\nmotion = slide\n"),
+        triangles);
+    const gpu::Tables tables = gpu::flatten(world.objects);
+    REQUIRE(tables.corners.size() == tables.triangles.size());
+    REQUIRE(tables.materials.size() == world.objects.materials.list.size());
+
+    Rng rng(21);
+    const int count = 20000;
+    int differ = 0, hits = 0, from_inside = 0, on_relief = 0, on_moving = 0;
+    for (int i = 0; i < count; ++i) {
+        gpu::Ray flat{};
+        const Vec3 from = 6.0 * unit_vector(random_in_unit_sphere(rng) + Vec3{0, 0, 0.5});
+        const Vec3 dir = Vec3{4 * random_double(rng) - 2.3, 2.6 * random_double(rng) - 0.8, 1.4 * random_double(rng) - 0.7} - from;
+        for (int k = 0; k < 3; ++k) {
+            flat.origin[k] = static_cast<float>(from[k]);
+            flat.direction[k] = static_cast<float>(dir[k]);
+        }
+        flat.time = static_cast<float>(random_double(rng) - 0.5);
+        const Ray ray{{flat.origin[0], flat.origin[1], flat.origin[2]}, {flat.direction[0], flat.direction[1], flat.direction[2]}, flat.time};
+
+        const auto expected = closest_hit(world.objects, ray, 1e-4);
+        const gpu::SurfaceHit found = gpu::surface_hit(tables, flat, 1e-4f);
+        if (expected.has_value() != (found.triangle != gpu::kNothing)) {
+            ++differ;
+            continue;
+        }
+        if (!expected) continue;
+        ++hits;
+        const Vec3 normal{found.normal[0], found.normal[1], found.normal[2]};
+        const Vec3 point{found.point[0], found.point[1], found.point[2]};
+        if (std::abs(found.t - expected->t) > 1e-4 || found.material != static_cast<std::uint32_t>(expected->material) ||
+            (found.front != 0) != expected->front_face || (normal - expected->normal).length() > 2e-2 ||
+            (point - expected->point).length() > 1e-3) {
+            ++differ;
+            continue;
+        }
+        REQUIRE_THAT(normal.length(), WithinAbs(1, 1e-4));
+        if (!expected->front_face) ++from_inside;
+        if (world.objects.materials[expected->material].bump) ++on_relief;
+        if (tables.parts[1].moving != 0 && tables.triangles[found.triangle].id >= world.objects.parts[0].mesh.triangle_count()) ++on_moving;
+    }
+    CHECK(hits > count / 2);
+    CHECK(from_inside > 50);
+    CHECK(on_relief > 1000);
+    CHECK(on_moving > 1000);
+    CHECK(differ < count / 200);
+}

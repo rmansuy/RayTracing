@@ -110,6 +110,7 @@ public:
     const std::vector<Tri>& triangles() const { return tris_; }
     const std::vector<Node>& nodes() const { return nodes_; }
     const std::vector<int>& order() const { return order_; }
+    const std::vector<Vec3>& normals() const { return normals_; }  // of the corners, for the smooth triangles
     const std::vector<Shader>& shaders() const { return shaders_; }
     const std::vector<int>& shader_regions() const { return shader_regions_; }
 
