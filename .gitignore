@@ -4,3 +4,4 @@ build/
 render.png
 !tests/data/*.ppm
 *.profraw
+.vscode/
