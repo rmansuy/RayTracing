@@ -5,3 +5,4 @@ render.png
 !tests/data/*.ppm
 *.profraw
 .vscode/
+third_party/

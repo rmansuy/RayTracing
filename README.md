@@ -151,6 +151,17 @@ After a change meant to alter the pictures, check the new reference render and s
 RAYTRACING_UPDATE_REFERENCE=1 ./build/tests/run_tests "[reference]"
 ```
 
+## Graphics processor (work in progress)
+
+The renderer runs on the processor. A version for the graphics processor is being prepared, through [WebGPU](https://www.w3.org/TR/webgpu/) so that it runs on macOS (Metal) and on Linux (Vulkan). The engine was put in a shape a graphics processor accepts: no function calling itself, scene and formulas held in plain tables, random numbers of their own for every sample.
+
+Nothing above needs it. The GPU programs use the [wgpu-native](https://github.com/gfx-rs/wgpu-native) library, which is not kept in this repository:
+
+| Command | What it does |
+|---|---|
+| `make gpu-deps` | downloads the ready-made library for this machine into `third_party/wgpu` (about 14 MB) |
+| `make gpu-probe` | finds the graphics processor and checks a first computation on it: the random numbers of the renderer, compared with the processor's |
+
 ## Code layout
 
 Each module is a header (`.h`, the interface) and, when it has real work to do, a source file (`.cpp`) compiled on its own. Modules are grouped by layer; each layer only uses the ones above it.

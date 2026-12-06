@@ -17,7 +17,7 @@ DEBUG_OBJS   := $(call engine_objects,$(DEBUG_DIR)) $(DEBUG_DIR)/main.o
 RELEASE_FLAGS := $(WARNINGS) -O2 $(CXXFLAGS)
 DEBUG_FLAGS   := $(WARNINGS) -g -O0 -fsanitize=address,undefined $(CXXFLAGS)
 
-.PHONY: all release debug run clean test test-asan coverage
+.PHONY: all release debug run clean test test-asan coverage gpu-deps gpu-probe
 
 all: release
 
@@ -95,3 +95,36 @@ $(TEST_DIR)/run_tests: $(TEST_OBJS) $(TEST_DIR)/catch_amalgamated.o
 	$(CXX) $(TEST_EXTRA) $^ -o $@
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
+
+# ---- Graphics processor (optional: nothing above needs it) ----
+# The GPU programs use WebGPU through the wgpu-native library, fetched as a ready-made
+# build from its official releases into third_party/wgpu (not kept in the repository).
+WGPU_VERSION := v29.0.1.1
+WGPU_DIR     := third_party/wgpu
+UNAME_S      := $(shell uname -s)
+UNAME_M      := $(shell uname -m)
+ifeq ($(UNAME_S),Darwin)
+  WGPU_PACKAGE := wgpu-macos-$(if $(filter arm64,$(UNAME_M)),aarch64,x86_64)-release.zip
+  WGPU_LIBS    := -framework Metal -framework QuartzCore -framework Foundation -framework CoreFoundation \
+                  -framework IOKit -framework IOSurface -framework CoreGraphics
+else
+  WGPU_PACKAGE := wgpu-linux-$(if $(filter aarch64,$(UNAME_M)),aarch64,x86_64)-release.zip
+  WGPU_LIBS    := -ldl -lm -lpthread
+endif
+
+gpu-deps: $(WGPU_DIR)/lib/libwgpu_native.a
+
+$(WGPU_DIR)/lib/libwgpu_native.a:
+	@mkdir -p $(WGPU_DIR)
+	curl -sSfL -o $(WGPU_DIR)/wgpu.zip https://github.com/gfx-rs/wgpu-native/releases/download/$(WGPU_VERSION)/$(WGPU_PACKAGE)
+	unzip -q -o $(WGPU_DIR)/wgpu.zip -d $(WGPU_DIR)
+	@rm $(WGPU_DIR)/wgpu.zip
+	@touch $@
+
+# Finds the graphics processor and checks a first computation on it.
+gpu-probe: $(BUILD)/gpu_probe
+	./$(BUILD)/gpu_probe
+
+$(BUILD)/gpu_probe: gpu/gpu_probe.cpp src/core/sampling.h $(WGPU_DIR)/lib/libwgpu_native.a
+	@mkdir -p $(BUILD)
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Isrc -I$(WGPU_DIR)/include $< $(WGPU_DIR)/lib/libwgpu_native.a $(WGPU_LIBS) -o $@
