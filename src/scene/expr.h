@@ -13,11 +13,8 @@
 // into a compact list of instructions, then evaluated quickly many times.
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <iterator>
 #include <map>
 #include <numbers>
 #include <stdexcept>

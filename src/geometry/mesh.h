@@ -7,8 +7,8 @@
 #include <optional>
 #include <vector>
 
-#include "geometry/material.h"
 #include "core/ray.h"
+#include "geometry/material.h"
 #include "geometry/shapes.h"
 
 // Axis-aligned bounding box, used by the BVH.

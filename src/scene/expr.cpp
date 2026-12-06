@@ -1,5 +1,16 @@
 #include "scene/expr.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace expr {
 
 void Library::define_variable(const std::string& name, std::string text, std::string where) {

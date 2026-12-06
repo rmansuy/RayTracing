@@ -5,9 +5,7 @@
 // (Transform), a material and an optional shader id (see Mesh::add_shader) that can
 // change the material point by point.
 
-#include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <vector>
 
 #include "geometry/mesh.h"

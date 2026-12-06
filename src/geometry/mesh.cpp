@@ -1,5 +1,15 @@
 #include "geometry/mesh.h"
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <vector>
+
+#include "core/ray.h"
+#include "geometry/material.h"
+
 void Mesh::finalize() {
     normals_.assign(positions_.size(), Vec3{0, 0, 0});
     for (const Tri& t : tris_) {

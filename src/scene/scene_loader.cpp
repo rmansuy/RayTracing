@@ -1,5 +1,19 @@
 #include "scene/scene_loader.h"
 
+#include <cmath>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "geometry/material.h"
+#include "geometry/mesh.h"
+#include "scene/expr.h"
+
 Material load_material(const Section& s, const std::shared_ptr<const expr::Library>& lib) {
     Material m;
     const std::string type = s.text("type");
@@ -30,11 +44,10 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
         m.specular = s.number("specular", 0.0);
         m.specular_power = s.number("specular_power", 40.0);
         m.flakes = s.number("flakes", 0.0);
-        m.flake_size = s.number("flake_size", 0.002);
+        m.flake_size = s.positive("flake_size", 0.002);
         m.flake_spread = s.number("flake_spread", 0.3);
         m.flake_power = s.number("flake_power", 80.0);
         if (s.has("flake_color")) m.flake_color = s.vec3("flake_color");
-        if (m.flake_size <= 0) throw ConfigError(s.where_of("flake_size") + " 'flake_size' must be positive");
     }
 
     // Formulas of x, y, z (position), with the "let" values of the section.
@@ -54,8 +67,7 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
         if (s.has("texture")) m.texture = formula("texture");
         if (s.has("bump")) {
             m.bump = formula("bump");
-            m.bump_step = s.number("bump_step", 0.0002);
-            if (m.bump_step <= 0) throw ConfigError(s.where_of("bump_step") + " 'bump_step' must be positive");
+            m.bump_step = s.positive("bump_step", 0.0002);
         }
     }
     return m;
@@ -74,7 +86,7 @@ std::optional<MotionSpec> motion_of(const Config& config, const Section& s) {
     if (found->has("spin_axis")) {
         spec.axis = found->vec3("spin_axis");
         if (!(spec.axis.length_squared() > 1e-12))
-            throw ConfigError(found->where_of("spin_axis") + " 'spin_axis' cannot be 0 0 0");
+            found->fail("spin_axis", "cannot be 0 0 0");
         spec.axis = unit_vector(spec.axis);
     }
     return spec;
@@ -112,11 +124,11 @@ public:
     void build() {
         for (const Section& s : config_.sections()) {
             if (s.type == "plane") add_plane(s);
-            else if (s.type == "box") repeated(s, [&] { add_box_object(s); });
-            else if (s.type == "ellipsoid") repeated(s, [&] { add_ellipsoid_object(s); });
-            else if (s.type == "torus") repeated(s, [&] { add_torus_object(s); });
-            else if (s.type == "cylinder") repeated(s, [&] { add_cylinder_object(s); });
-            else if (s.type == "surface") repeated(s, [&] { add_surface(s); });
+            else if (s.type == "box") s.repeated([&] { add_box_object(s); });
+            else if (s.type == "ellipsoid") s.repeated([&] { add_ellipsoid_object(s); });
+            else if (s.type == "torus") s.repeated([&] { add_torus_object(s); });
+            else if (s.type == "cylinder") s.repeated([&] { add_cylinder_object(s); });
+            else if (s.type == "surface") s.repeated([&] { add_surface(s); });
         }
     }
 
@@ -173,27 +185,6 @@ private:
         const auto it = materials_.find(name);
         if (it == materials_.end()) throw ConfigError(s.where_of(key) + " unknown material '" + name + "'");
         return it->second;
-    }
-
-    // "repeat = name count": builds the object `count` times, the variable `name`
-    // taking the values 0, 1, 2... in the formulas of the object.
-    template <class Build>
-    void repeated(const Section& s, Build&& build) {
-        if (!s.has("repeat")) {
-            build();
-            return;
-        }
-        const auto words = s.words("repeat");
-        const std::string where = s.where_of("repeat");
-        if (words.size() != 2) throw ConfigError(where + " 'repeat' expects a name and a count, e.g. repeat = k 5");
-        const double count = lib_->constant(words[1], where);
-        if (!(count >= 1 && count <= 100000) || count != std::floor(count))
-            throw ConfigError(where + " the count of 'repeat' must be a whole number, at least 1");
-        for (int k = 0; k < static_cast<int>(count); ++k) {
-            lib_->set_loop_variable(words[0], k, where);
-            build();
-        }
-        lib_->clear_loop_variable(words[0]);
     }
 
     // Copies of the object: one per row "x y z [angle [mirror]]", read in the object itself

@@ -4,21 +4,15 @@
 // every object (plane, box, ellipsoid, torus, cylinder, parametric surface) and every
 // region (zone that changes the material or cuts a hole) is described in the file.
 
-#include <cmath>
-#include <map>
 #include <memory>
-#include <numbers>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <string>
-#include <vector>
 
+#include "geometry/material.h"
+#include "geometry/mesh_builders.h"
 #include "scene/config.h"
 #include "scene/expr.h"
-#include "geometry/material.h"
-#include "geometry/mesh.h"
-#include "geometry/mesh_builders.h"
 
 // Section types understood by the program (others are reported as warnings).
 inline const std::set<std::string> kKnownSectionTypes{

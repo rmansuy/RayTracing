@@ -1,5 +1,10 @@
 #include "geometry/mesh_builders.h"
 
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <vector>
+
 void add_grid(Mesh& mesh, const Grid& rows, const Transform& at, bool wrap_rows, bool wrap_columns,
                      int material, bool smooth, int shader) {
     const int n_rows = static_cast<int>(rows.size());

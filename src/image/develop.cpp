@@ -1,5 +1,18 @@
 #include "image/develop.h"
 
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/color.h"
+#include "core/math.h"
+#include "core/pixel_grid.h"
+#include "image/denoise.h"
+#include "image/filters.h"
+#include "image/lens.h"
+#include "image/tone.h"
+
 void develop(Image& image, const PixelGrid<Guide>& guides, PixelGrid<double> variance, const DevelopSettings& d) {
     if (d.denoise > 0) denoise(image, guides, std::move(variance), d.denoise, d.denoise_passes);
     for (Color& c : image) c *= d.exposure;
@@ -22,36 +35,22 @@ void develop(Image& image, const PixelGrid<Guide>& guides, PixelGrid<double> var
 
 DevelopSettings DevelopSettings::read(const Section& s) {
     DevelopSettings d;
+    d.denoise = s.non_negative("denoise", 0.0);
+    d.denoise_passes = s.integer_between("denoise_passes", 1, 8, 5);
     d.exposure = s.number("exposure", 1.0);
-    const std::string tone = s.has("tone") ? s.text("tone") : "film";
-    if (tone != "film" && tone != "plain") throw ConfigError(s.where_of("tone") + " 'tone' must be film or plain");
-    d.film = tone == "film";
+    d.film = s.choice("tone", {"film", "plain"}, "film") == "film";
     d.bloom = s.number("bloom", 0.0);
     d.bloom_size = s.number("bloom_size", 0.012);
-    d.hdr = s.number("hdr", 0.0);
-    d.hdr_detail = s.number("hdr_detail", 0.3);
-    d.hdr_size = s.number("hdr_size", 0.05);
-    d.saturation = s.number("saturation", 1.0);
-    d.glare = s.number("glare", 0.0);
-    d.glare_size = s.number("glare_size", 0.08);
-    d.glare_rays = s.integer("glare_rays", 3);
+    d.glare = s.non_negative("glare", 0.0);
+    d.glare_size = s.positive("glare_size", 0.08);
+    d.glare_rays = s.integer_between("glare_rays", 1, 8, 3);
     d.glare_angle = s.number("glare_angle", 15.0) * kPi / 180.0;
-    d.chromatic_aberration = s.number("chromatic_aberration", 0.0);
-    d.vignette = s.number("vignette", 0.0);
-    d.grain = s.number("grain", 0.0);
-    if (d.glare < 0 || d.glare_size <= 0 || d.glare_rays < 1 || d.glare_rays > 8)
-        throw ConfigError(s.where_of("glare") + " 'glare' needs a positive size and 1 to 8 rays");
-    if (d.chromatic_aberration < 0 || d.chromatic_aberration > 0.05)
-        throw ConfigError(s.where_of("chromatic_aberration") + " 'chromatic_aberration' must be between 0 and 0.05");
-    if (d.vignette < 0 || d.vignette > 1)
-        throw ConfigError(s.where_of("vignette") + " 'vignette' must be between 0 and 1");
-    if (d.grain < 0) throw ConfigError(s.where_of("grain") + " 'grain' cannot be negative");
-    d.denoise = s.number("denoise", 0.0);
-    d.denoise_passes = s.integer("denoise_passes", 5);
-    if (d.denoise < 0) throw ConfigError(s.where_of("denoise") + " 'denoise' cannot be negative");
-    if (d.denoise_passes < 1 || d.denoise_passes > 8)
-        throw ConfigError(s.where_of("denoise_passes") + " 'denoise_passes' must be between 1 and 8");
-    if (d.hdr < 0 || d.hdr > 1) throw ConfigError(s.where_of("hdr") + " 'hdr' must be between 0 and 1");
-    if (d.hdr_size <= 0) throw ConfigError(s.where_of("hdr_size") + " 'hdr_size' must be positive");
+    d.hdr = s.between("hdr", 0, 1, 0.0);
+    d.hdr_detail = s.number("hdr_detail", 0.3);
+    d.hdr_size = s.positive("hdr_size", 0.05);
+    d.saturation = s.number("saturation", 1.0);
+    d.chromatic_aberration = s.between("chromatic_aberration", 0, 0.05, 0.0);
+    d.vignette = s.between("vignette", 0, 1, 0.0);
+    d.grain = s.non_negative("grain", 0.0);
     return d;
 }

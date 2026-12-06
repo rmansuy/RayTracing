@@ -2,16 +2,7 @@
 
 // Defects of a real camera: diffraction rays, chromatic aberration, vignetting, film grain.
 
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <vector>
-
-#include "core/color.h"
 #include "core/pixel_grid.h"
-#include "core/math.h"
-#include "image/filters.h"
-#include "scene/expr.h"
 
 // Thin rays of light around the very bright points, as the blades of a lens diaphragm
 // produce (diffraction). `rays` lines cross each bright point; `size` is their length,

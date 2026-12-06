@@ -2,15 +2,7 @@
 
 // Edge-preserving removal of the sampling grain, guided by what each pixel shows.
 
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <utility>
-#include <vector>
-
-#include "core/color.h"
 #include "core/pixel_grid.h"
-#include "image/filters.h"
 #include "render/guide.h"
 
 // Removes the grain left by the random sampling, without blurring the picture: each pixel

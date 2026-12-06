@@ -42,7 +42,6 @@ struct Fog {
     }
 };
 
-
 // Reads the optional [fog] section. `fill` is the average light of the sky, which lights
 // the fog unless the section gives its own "ambient" light.
 Fog load_fog(const Config& config, const Color& fill);

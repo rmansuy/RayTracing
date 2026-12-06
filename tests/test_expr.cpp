@@ -177,3 +177,22 @@ TEST_CASE("Values of a section: counts and rows", "[config]") {
     CHECK(rows[1][0] == 3);
     CHECK_THROWS_WITH(config.get("camera").vec3("up"), ContainsSubstring("expects 3 value(s), got 2"));
 }
+
+TEST_CASE("Values checked against a range", "[config]") {
+    const Config config = load_text("[render]\na = 0.5\nb = -1\nc = 3\nmode = fast\nzero = 0\n");
+    const Section& s = config.get("render");
+    CHECK(s.between("a", 0, 1, 9) == 0.5);
+    CHECK(s.between("missing", 0, 1, 9) == 9);  // the fallback is not checked
+    CHECK_THROWS_WITH(s.between("c", 0, 2.5, 0), ContainsSubstring("'c' must be between 0 and 2.5"));
+    CHECK(s.positive("a") == 0.5);
+    CHECK_THROWS_WITH(s.positive("zero"), ContainsSubstring("'zero' must be positive"));
+    CHECK(s.non_negative("zero") == 0);
+    CHECK_THROWS_WITH(s.non_negative("b", 1), ContainsSubstring("'b' cannot be negative"));
+    CHECK(s.integer_between("c", 1, 3, 0) == 3);
+    CHECK_THROWS_WITH(s.integer_between("c", 4, 8, 0), ContainsSubstring("'c' must be between 4 and 8"));
+    CHECK(s.choice("mode", {"fast", "slow"}, "slow") == "fast");
+    CHECK(s.choice("other", {"fast", "slow"}, "slow") == "slow");
+    CHECK_THROWS_WITH(s.choice("mode", {"low", "medium", "high"}, "low"),
+                      ContainsSubstring("'mode' must be low, medium or high"));
+    CHECK_THROWS_WITH(s.fail("a", "is wrong"), ContainsSubstring("[render]") && ContainsSubstring("'a' is wrong"));
+}

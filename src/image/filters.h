@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <vector>
 
-#include "core/color.h"
 #include "core/pixel_grid.h"
 
 // Gaussian blur of an image (any pixel type that can be added and scaled).

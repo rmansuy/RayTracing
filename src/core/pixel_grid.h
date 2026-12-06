@@ -4,7 +4,6 @@
 // per pixel (what each pixel shows, how noisy it is...).
 
 #include <cstddef>
-#include <utility>
 #include <vector>
 
 #include "core/vec3.h"

@@ -130,7 +130,9 @@ TEST_CASE("Camera: aim, field of view and depth of field", "[camera]") {
     CHECK((a.at(1) - b.at(1)).length() < 1e-12);
     CHECK_THAT(a.at(1).z, WithinAbs(6, 1e-12));
 
-    CHECK_THROWS_WITH(camera("focus_distance = 0\n"), Catch::Matchers::ContainsSubstring("focus distance must be positive"));
+    CHECK_THROWS_WITH(camera("focus_distance = 0\n"), Catch::Matchers::ContainsSubstring("'focus_distance' must be positive"));
+    CHECK_THROWS_WITH(Camera(load_text("[camera]\nlook_from = 1 1 1\nlook_at = 1 1 1\nup = 0 1 0\nfov = 40\n").get("camera"), 10, 10),
+                      Catch::Matchers::ContainsSubstring("must be different points"));
 }
 
 TEST_CASE("Shadows of moving objects and through holes", "[shading][motion]") {

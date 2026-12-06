@@ -1,5 +1,18 @@
 #include "scene/config.h"
 
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
 std::string Section::where(int at_line) const {
     std::string s = file + ":" + std::to_string(at_line ? at_line : line) + ": [" + type;
     if (!name.empty()) s += " " + name;
@@ -198,4 +211,80 @@ std::string Config::trim(const std::string& s) {
     const auto b = s.find_first_not_of(" \t\r");
     if (b == std::string::npos) return "";
     return s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
+}
+
+void Section::fail(const std::string& key, const std::string& message) const {
+    throw ConfigError(where_of(key) + " '" + key + "' " + message);
+}
+
+namespace {
+std::string shown(double v) {
+    std::ostringstream out;
+    out << v;
+    return out.str();
+}
+}  // namespace
+
+double Section::positive(const std::string& key) const {
+    const double v = number(key);
+    if (!(v > 0)) fail(key, "must be positive");
+    return v;
+}
+
+double Section::positive(const std::string& key, double fallback) const {
+    return has(key) ? positive(key) : fallback;
+}
+
+double Section::non_negative(const std::string& key) const {
+    const double v = number(key);
+    if (!(v >= 0)) fail(key, "cannot be negative");
+    return v;
+}
+
+double Section::non_negative(const std::string& key, double fallback) const {
+    return has(key) ? non_negative(key) : fallback;
+}
+
+double Section::between(const std::string& key, double low, double high, double fallback) const {
+    if (!has(key)) return fallback;
+    const double v = number(key);
+    if (!(v >= low && v <= high)) fail(key, "must be between " + shown(low) + " and " + shown(high));
+    return v;
+}
+
+int Section::integer_between(const std::string& key, int low, int high, int fallback) const {
+    if (!has(key)) return fallback;
+    const int v = integer(key);
+    if (v < low || v > high) fail(key, "must be between " + std::to_string(low) + " and " + std::to_string(high));
+    return v;
+}
+
+std::string Section::choice(const std::string& key, std::initializer_list<const char*> choices,
+                            const std::string& fallback) const {
+    if (!has(key)) return fallback;
+    const std::string v = text(key);
+    std::string list;
+    for (const char* c : choices) {
+        if (v == c) return v;
+        list += (list.empty() ? "" : (c == *(choices.end() - 1) ? " or " : ", ")) + std::string(c);
+    }
+    fail(key, "must be " + list);
+}
+
+void Section::repeated(const std::function<void()>& build, int max_count) const {
+    if (!has("repeat")) {
+        build();
+        return;
+    }
+    const auto words = this->words("repeat");
+    const std::string where = where_of("repeat");
+    if (words.size() != 2) throw ConfigError(where + " 'repeat' expects a name and a count, e.g. repeat = k 5");
+    const double count = lib_->constant(words[1], where);
+    if (!(count >= 1 && count <= max_count) || count != std::floor(count))
+        throw ConfigError(where + " the count of 'repeat' must be a whole number, at least 1");
+    for (int k = 0; k < static_cast<int>(count); ++k) {
+        lib_->set_loop_variable(words[0], k, where);
+        build();
+    }
+    lib_->clear_loop_variable(words[0]);
 }

@@ -1,5 +1,16 @@
 #include "render/integrator.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "core/color.h"
+#include "core/math.h"
+#include "core/sampling.h"
+#include "geometry/material.h"
+#include "render/optics.h"
+#include "scene/expr.h"
+
 // Direction of the metal flake found at point p (one flake per small cube of space).
 static Vec3 flake_normal(const Material& m, const Point3& p, const Vec3& n) {
     const auto ix = static_cast<std::int32_t>(std::floor(p.x / m.flake_size));

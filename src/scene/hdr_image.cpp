@@ -1,5 +1,14 @@
 #include "scene/hdr_image.h"
 
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+#include "scene/expr.h"
+
 HdrImage HdrImage::load(const std::string& path, const std::string& where) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw ConfigError(where + " cannot open the image '" + path + "'");

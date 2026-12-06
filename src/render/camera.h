@@ -3,9 +3,6 @@
 // Camera of the [camera] section: where the eye is, where it looks, field of view and
 // depth of field. Turns a position inside a pixel into a ray.
 
-#include <cmath>
-
-#include "core/math.h"
 #include "core/ray.h"
 #include "core/sampling.h"
 #include "core/vec3.h"

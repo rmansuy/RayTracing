@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 
+#include "core/color.h"
 #include "core/pixel_grid.h"
 #include "helpers.h"
 #include "image/develop.h"
@@ -141,7 +142,8 @@ TEST_CASE("Development settings", "[image][develop]") {
         return [=] { DevelopSettings::read(load_text("[render]\n" + line + "\n").get("render")); };
     };
     CHECK_THROWS_WITH(error("tone = sepia")(), ContainsSubstring("'tone' must be film or plain"));
-    CHECK_THROWS_WITH(error("glare_rays = 9")(), ContainsSubstring("'glare' needs a positive size"));
+    CHECK_THROWS_WITH(error("glare_rays = 9")(), ContainsSubstring("'glare_rays' must be between 1 and 8"));
+    CHECK_THROWS_WITH(error("glare_size = 0")(), ContainsSubstring("'glare_size' must be positive"));
     CHECK_THROWS_WITH(error("chromatic_aberration = 0.1")(), ContainsSubstring("'chromatic_aberration' must be"));
     CHECK_THROWS_WITH(error("vignette = 2")(), ContainsSubstring("'vignette' must be between"));
     CHECK_THROWS_WITH(error("grain = -1")(), ContainsSubstring("'grain' cannot be negative"));

@@ -4,18 +4,8 @@
 // grain removal, exposure, glow and diffraction rays, HDR look, lens defects, film
 // response, film grain. The settings come from the [render] section.
 
-#include <cstddef>
-#include <string>
-#include <utility>
-#include <vector>
-
-#include "core/color.h"
-#include "core/pixel_grid.h"
 #include "core/math.h"
-#include "image/denoise.h"
-#include "image/filters.h"
-#include "image/lens.h"
-#include "image/tone.h"
+#include "core/pixel_grid.h"
 #include "render/guide.h"
 #include "scene/config.h"
 

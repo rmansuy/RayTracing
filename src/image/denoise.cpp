@@ -1,5 +1,15 @@
 #include "image/denoise.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
+#include <vector>
+
+#include "core/color.h"
+#include "core/pixel_grid.h"
+#include "image/filters.h"
+
 void denoise(Image& image, const PixelGrid<Guide>& guides, PixelGrid<double> variance, double strength, int passes) {
     const int width = image.width, height = image.height;
     auto at = [&](int x, int y) { return image.index(x, y); };

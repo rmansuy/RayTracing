@@ -2,19 +2,15 @@
 
 // The scene as the renderer sees it (World), and the queries every ray needs.
 
-#include <cmath>
 #include <optional>
 #include <vector>
 
-#include "core/color.h"
 #include "core/math.h"
-#include "core/sampling.h"
 #include "geometry/shapes.h"
 #include "render/fog.h"
 #include "render/lights.h"
 #include "render/sky.h"
 #include "scene/config.h"
-#include "scene/scene_loader.h"
 
 // Everything the renderer needs besides the camera.
 struct World {

@@ -1,5 +1,16 @@
 #include "render/world.h"
 
+#include <cmath>
+#include <optional>
+#include <vector>
+
+#include "core/color.h"
+#include "core/math.h"
+#include "core/sampling.h"
+#include "geometry/shapes.h"
+#include "scene/config.h"
+#include "scene/scene_loader.h"
+
 std::optional<Hit> closest_hit(const World& world, const Ray& r) {
     std::optional<Hit> best;
     double closest = kInfinity;

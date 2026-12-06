@@ -5,8 +5,8 @@
 #include <optional>
 #include <vector>
 
-#include "geometry/material.h"
 #include "core/ray.h"
+#include "geometry/material.h"
 
 struct Hit {
     double t;

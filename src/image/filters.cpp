@@ -1,5 +1,12 @@
 #include "image/filters.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <vector>
+
+#include "core/color.h"
+
 void add_bloom(Image& image, double strength, double size) {
     auto excess = [](double c) { return std::clamp(c - 1.0, 0.0, 20.0); };
     Image bright(image.width, image.height);

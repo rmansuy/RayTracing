@@ -15,19 +15,18 @@
 // Every error message gives the file and line, and keys that are never read
 // (typically typos) are reported as warnings.
 
-#include <cstdlib>
-#include <fstream>
+#include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <ostream>
 #include <set>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "scene/expr.h"
 #include "core/vec3.h"
+#include "scene/expr.h"
 
 class Section {
 public:
@@ -57,6 +56,25 @@ public:
     std::vector<std::string> words(const std::string& key) const { return raw(key); }
 
     bool flag(const std::string& key, bool fallback) const;
+
+    // ---- values that must lie in a range: read and checked at once (the fallback is
+    // used, unchecked, when the key is absent)
+    double positive(const std::string& key) const;
+    double positive(const std::string& key, double fallback) const;
+    double non_negative(const std::string& key) const;
+    double non_negative(const std::string& key, double fallback) const;
+    double between(const std::string& key, double low, double high, double fallback) const;  // bounds included
+    int integer_between(const std::string& key, int low, int high, int fallback) const;
+    // One of the words of `choices`.
+    std::string choice(const std::string& key, std::initializer_list<const char*> choices,
+                       const std::string& fallback) const;
+
+    // Error about the value of `key`: "file:line: [section] 'key' <message>".
+    [[noreturn]] void fail(const std::string& key, const std::string& message) const;
+
+    // "repeat = name count": calls `build` count times, the variable `name` taking the
+    // values 0, 1, 2... in the formulas read meanwhile. Without "repeat", calls it once.
+    void repeated(const std::function<void()>& build, int max_count = 100000) const;
 
     // "let" lines, in file order.
     const std::vector<expr::Let>& lets() const {

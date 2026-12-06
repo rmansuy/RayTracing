@@ -1,5 +1,16 @@
 #include "image/lens.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "core/color.h"
+#include "core/math.h"
+#include "core/pixel_grid.h"
+#include "image/filters.h"
+#include "scene/expr.h"
+
 Image glare_layer(const Image& image, int rays, double size, double angle) {
     const int width = image.width, height = image.height;
     Image layer(width, height);

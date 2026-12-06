@@ -2,14 +2,9 @@
 
 // Sky of the [sky] section: formulas or a panoramic HDR photo.
 
-#include <algorithm>
-#include <cmath>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include "core/color.h"
-#include "core/math.h"
 #include "scene/config.h"
 #include "scene/expr.h"
 #include "scene/hdr_image.h"

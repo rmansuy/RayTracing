@@ -2,15 +2,10 @@
 
 // Lamps of the [light] sections: point lights, spotlights, headlights with a cut-off.
 
-#include <algorithm>
-#include <cmath>
-#include <string>
 #include <vector>
 
-#include "core/math.h"
 #include "core/vec3.h"
 #include "scene/config.h"
-#include "scene/scene_loader.h"
 
 // A lamp of the [light] sections: a small glowing ball, lighting in every direction or,
 // with a direction, as a spotlight (headlights, street lamps).
@@ -46,7 +41,6 @@ struct Lamp {
         return share;
     }
 };
-
 
 // [light] sections. "repeat = k n" makes n lamps (k = 0, 1, 2... in the formulas),
 // "mirror = yes" adds the mirror image (z -> -z) of each one.

@@ -1,5 +1,16 @@
 #include "render/sky.h"
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <string>
+
+#include "core/color.h"
+#include "core/math.h"
+#include "scene/expr.h"
+
 Sky::Sky(const Section& s, std::shared_ptr<const expr::Library> lib) : lib_(std::move(lib)) {
     if (s.has("image")) {
         // The path is relative to the folder of the scene file.

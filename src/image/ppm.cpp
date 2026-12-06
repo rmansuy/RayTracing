@@ -1,5 +1,12 @@
 #include "image/ppm.h"
 
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "core/vec3.h"
+#include "image/tone.h"
+
 bool write_ppm(const std::string& path, const Image& image) {
     std::ofstream out(path, std::ios::binary);
     if (!out) return false;

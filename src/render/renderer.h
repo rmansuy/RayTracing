@@ -2,21 +2,9 @@
 
 // Renders every pixel of the image, in parallel, by averaging many camera rays.
 
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstddef>
-#include <iostream>
-#include <mutex>
-#include <thread>
-#include <vector>
-
-#include "core/color.h"
 #include "core/pixel_grid.h"
-#include "core/sampling.h"
 #include "render/camera.h"
 #include "render/guide.h"
-#include "render/integrator.h"
 #include "render/world.h"
 
 struct RenderResult {

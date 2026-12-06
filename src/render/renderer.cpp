@@ -1,5 +1,20 @@
 #include "render/renderer.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "core/color.h"
+#include "core/sampling.h"
+#include "render/guide.h"
+#include "render/integrator.h"
+#include "render/world.h"
+
 RenderResult render_image(const World& world, const Camera& camera, int width, int height,
                                  int samples_per_pixel, bool with_guides, unsigned thread_count,
                                  std::ostream& progress) {

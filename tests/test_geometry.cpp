@@ -2,6 +2,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <numbers>
 #include <random>
 
 #include "geometry/mesh.h"

@@ -1,13 +1,18 @@
 #include "render/camera.h"
 
+#include <cmath>
+
+#include "core/math.h"
+#include "core/vec3.h"
+
 Camera::Camera(const Section& cam, int width, int height) {
     look_from_ = cam.vec3("look_from");
     const Point3 look_at = cam.vec3("look_at");
     const double vfov = cam.number("fov");
     const Vec3 vup = cam.vec3("up");
     lens_radius_ = cam.number("aperture", 0.0) / 2;
-    const double focus = cam.number("focus_distance", (look_from_ - look_at).length());
-    if (focus <= 0) throw ConfigError(cam.where() + " the focus distance must be positive");
+    const double focus = cam.positive("focus_distance", (look_from_ - look_at).length());
+    if (!(focus > 0)) throw ConfigError(cam.where() + " 'look_from' and 'look_at' must be different points");
 
     const double viewport_height = 2.0 * std::tan(vfov * kPi / 180.0 / 2.0) * focus;
     const double viewport_width = viewport_height * (static_cast<double>(width) / height);
