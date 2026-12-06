@@ -45,6 +45,8 @@
 #                          then the word mirror (mirror-image copy)
 #    copies = name         uses the rows of a [copies name] section
 #    mirror = yes          adds the symmetric copy (z -> -z) of each copy
+#    shadow = no           the object casts no shadow: for very thin things
+#                          (rain, wires), it makes the render faster
 #
 #  A misspelled key is reported at startup (warning); an
 #  error gives the line number.
@@ -113,7 +115,8 @@ bounces = 2             # light bounces followed between matte surfaces (sky, gr
 #  Materials
 #  type = diffuse | metal | glass | thin_glass | paint | light
 #    color    : color (red green blue, 0 to 1; more for "light")
-#    fuzz     : reflection blur (metal, paint), 0 = sharp mirror
+#    roughness: blur of the reflections (metal, paint): 0 = sharp mirror, 0.3 = brushed, 1 = frosted;
+#               rough reflections stretch at grazing angles, as on a wet road
 #    ior      : index of refraction (glass, thin_glass)
 #    shine    : share of reflection seen head-on (paint)
 #    fresnel  : increase of reflection at grazing angles (paint), 0 to 1
@@ -163,22 +166,22 @@ type = paint
 color = 0.03 0.03 0.032
 shine = 0.03
 fresnel = 0.5
-fuzz = 0.08
+roughness = 0.15
 
 [material grille]       # air intake mesh
 type = metal
 color = 0.16 0.16 0.17
-fuzz = 0.35
+roughness = 0.32
 
 [material chrome]
 type = metal
 color = 0.9 0.9 0.92
-fuzz = 0.02
+roughness = 0.08
 
 [material alloy]        # rims
 type = metal
 color = 0.56 0.57 0.60
-fuzz = 0.14
+roughness = 0.2
 
 [material tire]
 type = diffuse
@@ -193,7 +196,7 @@ color = 0.006 0.006 0.006
 [material brake]        # brake discs
 type = metal
 color = 0.42 0.42 0.44
-fuzz = 0.30
+roughness = 0.3
 
 [material caliper]      # yellow calipers
 type = paint
@@ -206,12 +209,12 @@ type = paint
 color = 0.05 0.05 0.055
 shine = 0.20
 fresnel = 0.6
-fuzz = 0.06
+roughness = 0.13
 
 [material lamp_lens]    # headlight lenses
 type = metal
 color = 0.80 0.86 0.95
-fuzz = 0.0
+roughness = 0
 
 [material drl]          # daytime running lights
 type = light
@@ -236,7 +239,7 @@ fresnel = 0.8
 [material mirror_glass] # side mirror glass
 type = metal
 color = 0.80 0.82 0.85
-fuzz = 0.0
+roughness = 0
 
 [material interior]
 type = diffuse
@@ -255,7 +258,7 @@ type = paint
 color = 0.105 0.105 0.11
 shine = 0.012
 fresnel = 0.22
-fuzz = 0.18
+roughness = 0.23
 texture = 1 + 0.25 * fbm(x * 70, 0.3, z * 70) + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
 bump = 0.0005 * fbm(x * 40, 0.7, z * 40)    # gravel
 bump_step = 0.0005

@@ -83,3 +83,20 @@ private:
     std::unique_ptr<Shape> shape_;
     Motion motion_;
 };
+
+// A shape that casts no shadow: light goes past it as if it were not there. For things
+// so thin that their shadow would not be seen anyway (rain, wires), it saves testing
+// them for every shadow.
+class Shadowless : public Shape {
+public:
+    explicit Shadowless(std::unique_ptr<Shape> shape) : shape_(std::move(shape)) {}
+
+    std::optional<Hit> intersect(const Ray& r, double t_min, double t_max) const override {
+        return shape_->intersect(r, t_min, t_max);
+    }
+
+    Color transmittance(const Ray&, double, double) const override { return {1, 1, 1}; }
+
+private:
+    std::unique_ptr<Shape> shape_;
+};

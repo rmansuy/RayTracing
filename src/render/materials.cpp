@@ -16,15 +16,42 @@ Color Surface::follow(const Point3& origin, const Vec3& direction, double share)
     return trace(world, Ray{origin, direction, ray.time}, Path{path.depth + 1, path.bounces, path.weight * share}, rng);
 }
 
-Color Surface::mirror(double fuzz, double share) const {
+namespace {
+
+// Share of the facets of a rough surface (GGX, width = roughness^2) that are not hidden
+// by others, for a direction whose cosine with the normal is c (Smith).
+double facets_visible(double width2, double c) { return 2 * c / (c + std::sqrt(width2 + (1 - width2) * c * c)); }
+
+}  // namespace
+
+Color Surface::mirror(double roughness, double share) const {
     const Vec3& n = hit.normal;
-    Vec3 reflected = reflect(dir, n);
-    if (fuzz > 0) reflected += fuzz * random_in_unit_sphere(rng);
-    if (dot(reflected, n) <= 0) return {0, 0, 0};  // went below the surface
-    const Color c = follow(above, reflected, share);
+    if (roughness <= 0) {
+        const Vec3 reflected = reflect(dir, n);
+        if (dot(reflected, n) <= 0) return {0, 0, 0};  // went below the surface
+        return follow(above, reflected, share);
+    }
+    // Rough surface: the ray bounces on one of the tiny mirrors the surface is made of.
+    // Its normal `facet` is drawn around n with the GGX distribution (width: roughness^2).
+    const double width = roughness * roughness, width2 = width * width;
+    const double u1 = random_double(rng), u2 = random_double(rng);
+    const double cos_tilt = std::sqrt((1 - u1) / (1 + (width2 - 1) * u1));
+    const double sin_tilt = std::sqrt(std::max(0.0, 1 - cos_tilt * cos_tilt));
+    Vec3 tangent, bitangent;
+    make_basis(n, tangent, bitangent);
+    const Vec3 facet = sin_tilt * std::cos(2 * kPi * u2) * tangent + sin_tilt * std::sin(2 * kPi * u2) * bitangent +
+                       cos_tilt * n;
+    const double towards_eye = dot(-dir, facet);
+    if (towards_eye <= 0) return {0, 0, 0};  // this facet is seen from behind
+    const Vec3 reflected = reflect(dir, facet);
+    const double out = dot(reflected, n), in = dot(-dir, n);
+    if (out <= 0 || in <= 0) return {0, 0, 0};  // went below the surface
+    // Facets hide one another when seen or lit at a grazing angle (Smith shadowing).
+    const double weight =
+        std::min(2.0, facets_visible(width2, in) * facets_visible(width2, out) * towards_eye / (in * cos_tilt));
     // A blurred reflection cannot show the sun as a sharp point: without this limit,
     // the few rays that happen to find it would leave isolated white dots.
-    return fuzz > 0 ? limited(c, world.settings.bounce_limit) : c;
+    return weight * limited(follow(above, reflected, share * weight), world.settings.bounce_limit);
 }
 
 // Direction of the metal flake found at point p (one flake per small cube of space).
@@ -38,6 +65,65 @@ Vec3 flake_normal(const Material& m, const Point3& p, const Vec3& n) {
         return expr::lattice_hash(ix + salt, iy - salt, iz ^ salt) * (2.0 / 4294967295.0) - 1.0;
     };
     return unit_vector(n + m.flake_spread * Vec3{random(101), random(2003), random(30011)});
+}
+
+// Calls use(towards, facing, in) for the sun and each lamp lighting the surface: `towards`
+// is the unit vector to the light, `facing` the cosine of its angle with the normal and
+// `in` the light arriving, shadows and fog included. `gain`: the most the surface can
+// send back of the light of a lamp (lamps too far or too weak to matter are skipped).
+template <class Use>
+void each_light(const Surface& s, double gain, Use&& use) {
+    const World& world = s.world;
+    const Vec3& n = s.hit.normal;
+    const Point3& origin = s.above;
+    const double time = s.ray.time;
+
+    const double facing_sun = dot(n, world.sun.direction);
+    if (facing_sun > 0 && brightest(world.sun.light) > 0) {
+        double dx, dy;
+        random_in_unit_disc(s.rng, dx, dy);  // aim at a random point of the sun's disc
+        const Vec3 towards_sun =
+            unit_vector(world.sun.direction + world.sun.radius * (dx * world.sun.u + dy * world.sun.v));
+        const Color sun = (world.sun.light * world.fog.transmittance(origin, towards_sun, kInfinity)) *
+                          visibility(world, origin, towards_sun, time);
+        if (brightest(sun) > 0) use(world.sun.direction, facing_sun, sun);
+    }
+
+    for (const Lamp& lamp : world.lamps) {
+        const Point3 target = lamp.position + time * lamp.shift + lamp.radius * random_in_unit_sphere(s.rng);
+        const Vec3 to_lamp = target - origin;
+        const double distance = to_lamp.length();
+        if (distance < 1e-6) continue;
+        const Vec3 towards = to_lamp / distance;
+        const double facing = dot(n, towards);
+        if (facing <= 0) continue;
+        double share = lamp.beam(-towards) / std::max(distance * distance, lamp.radius * lamp.radius);
+        if (share <= 0) continue;
+        // Lamps too far or too weak to matter here are not tested for shadows.
+        if (facing * share * brightest(lamp.power) * gain < 1e-4) continue;
+        share *= world.fog.transmittance(origin, towards, distance);
+        const Color in = (share * lamp.power) * visibility(world, origin, towards, time, distance - lamp.radius);
+        if (brightest(in) > 0) use(towards, facing, in);
+    }
+}
+
+// Glints of the sun and of the lamps on a rough glossy surface: the light sent towards
+// the eye by the facets that happen to be tilted the right way. It is this that draws
+// long trails of light on a wet road.
+Color direct_gloss(const Surface& s, double roughness) {
+    const Vec3& n = s.hit.normal;
+    const double in = dot(-s.dir, n);
+    if (in <= 0) return {0, 0, 0};
+    const double width = std::max(0.02, roughness * roughness), width2 = width * width;
+    Color sum{0, 0, 0};
+    // The glint of a lamp can be far brighter than the lamp's light on a matte surface.
+    each_light(s, 1 / (kPi * width2), [&](const Vec3& towards, double facing, const Color& light) {
+        const double tilt = dot(n, unit_vector(towards - s.dir));  // cosine between the normal and the facet needed
+        const double spread = tilt * tilt * (width2 - 1) + 1;
+        const double facets = width2 / (kPi * spread * spread);     // how many facets are tilted that way
+        sum += (facets * facets_visible(width2, in) * facets_visible(width2, facing) / (4 * in)) * light;
+    });
+    return sum;
 }
 
 }  // namespace
@@ -70,33 +156,7 @@ Color shade_diffuse(const Surface& s) {
         }
     };
 
-    const double facing_sun = dot(n, world.sun.direction);
-    if (facing_sun > 0 && brightest(world.sun.light) > 0) {
-        double dx, dy;
-        random_in_unit_disc(rng, dx, dy);  // aim at a random point of the sun's disc
-        const Vec3 towards_sun =
-            unit_vector(world.sun.direction + world.sun.radius * (dx * world.sun.u + dy * world.sun.v));
-        const Color sun = (world.sun.light * world.fog.transmittance(origin, towards_sun, kInfinity)) *
-                          visibility(world, origin, towards_sun, time);
-        if (brightest(sun) > 0) receive(world.sun.direction, facing_sun, sun);
-    }
-
-    for (const Lamp& lamp : world.lamps) {
-        const Point3 target = lamp.position + time * lamp.shift + lamp.radius * random_in_unit_sphere(rng);
-        const Vec3 to_lamp = target - origin;
-        const double distance = to_lamp.length();
-        if (distance < 1e-6) continue;
-        const Vec3 towards = to_lamp / distance;
-        const double facing = dot(n, towards);
-        if (facing <= 0) continue;
-        double share = lamp.beam(-towards) / std::max(distance * distance, lamp.radius * lamp.radius);
-        if (share <= 0) continue;
-        // Lamps too far or too weak to matter here are not tested for shadows.
-        if (facing * share * brightest(lamp.power) * brightest(albedo) < 1e-4) continue;
-        share *= world.fog.transmittance(origin, towards, distance);
-        const Color in = (share * lamp.power) * visibility(world, origin, towards, time, distance - lamp.radius);
-        if (brightest(in) > 0) receive(towards, facing, in);
-    }
+    each_light(s, brightest(albedo), receive);
 
     const double weight = path.weight * brightest(albedo);
     if (path.bounces < world.settings.bounces && path.depth + 1 < world.settings.max_depth && weight >= world.settings.min_contribution) {
@@ -114,7 +174,10 @@ Color shade_paint(const Surface& s) {
     const Material& m = *s.hit.material;
     const double kr = m.shine + m.fresnel * (1.0 - m.shine) * std::pow(1.0 - s.cos_theta, 5);
     Color c = (1.0 - kr) * shade_diffuse(s);
-    if (s.sharp) c += kr * s.mirror(m.fuzz, kr);
+    if (s.sharp) {
+        c += kr * s.mirror(m.roughness, kr);
+        if (m.roughness > 0) c += kr * direct_gloss(s, m.roughness);
+    }
     return c;
 }
 
@@ -122,7 +185,9 @@ Color shade_paint(const Surface& s) {
 Color shade_metal(const Surface& s) {
     const Material& m = *s.hit.material;
     const Color tint = m.color_at(s.hit.local);
-    return tint * s.mirror(m.fuzz, brightest(tint));
+    Color c = s.mirror(m.roughness, brightest(tint));
+    if (s.sharp && m.roughness > 0) c += direct_gloss(s, m.roughness);
+    return tint * c;
 }
 
 // Window pane: the ray continues straight on, tinted, plus a reflection.

@@ -46,6 +46,8 @@
 #                          then the word mirror (mirror-image copy)
 #    copies = name         uses the rows of a [copies name] section
 #    mirror = yes          adds the symmetric copy (z -> -z) of each copy
+#    shadow = no           the object casts no shadow: for very thin things
+#                          (rain, wires), it makes the render faster
 #
 #  MOTION (motion blur)
 #    [motion name]         what the objects do during the photo's exposure:
@@ -141,7 +143,8 @@ range = 400             # maximum distance traced through the fog (meters)
 #  Materials
 #  type = diffuse | metal | glass | thin_glass | paint | light
 #    color    : color (red green blue, from 0 to 1; more for "light")
-#    fuzz     : reflection blur (metal, paint), 0 = sharp mirror
+#    roughness: blur of the reflections (metal, paint): 0 = sharp mirror, 0.3 = brushed, 1 = frosted;
+#               rough reflections stretch at grazing angles, as on a wet road
 #    ior      : index of refraction (glass, thin_glass)
 #    shine    : reflection fraction seen head-on (paint)
 #    fresnel  : reflection increase at grazing angles (paint), 0 to 1
@@ -194,22 +197,22 @@ type = paint
 color = 0.03 0.03 0.032
 shine = 0.03
 fresnel = 0.5
-fuzz = 0.08
+roughness = 0.15
 
 [material grille]       # air intake mesh
 type = metal
 color = 0.16 0.16 0.17
-fuzz = 0.35
+roughness = 0.32
 
 [material chrome]
 type = metal
 color = 0.9 0.9 0.92
-fuzz = 0.02
+roughness = 0.08
 
 [material alloy]        # rims
 type = metal
 color = 0.56 0.57 0.60
-fuzz = 0.14
+roughness = 0.2
 
 [material tire]
 type = diffuse
@@ -224,7 +227,7 @@ color = 0.006 0.006 0.006
 [material brake]        # brake discs
 type = metal
 color = 0.42 0.42 0.44
-fuzz = 0.30
+roughness = 0.3
 
 [material hot_disc]     # disc track glowing red from braking
 type = light
@@ -257,7 +260,7 @@ type = paint
 color = 0.05 0.05 0.055
 shine = 0.20
 fresnel = 0.6
-fuzz = 0.06
+roughness = 0.13
 
 [material lamp_lens]    # headlight lenses, lit
 type = light
@@ -286,14 +289,14 @@ fresnel = 0.8
 [material mirror_glass] # side mirror glass
 type = metal
 color = 0.80 0.82 0.85
-fuzz = 0.0
+roughness = 0
 
 [material pole]         # street lamps
 type = paint
 color = 0.06 0.06 0.065
 shine = 0.05
 fresnel = 0.6
-fuzz = 0.1
+roughness = 0.17
 
 [material street_light] # lit glass of the street lamps
 type = light
@@ -324,7 +327,7 @@ type = paint
 color = 0.02 0.02 0.022
 shine = 0.04
 fresnel = 0.8
-fuzz = 0.2
+roughness = 0.24
 
 [material helmet]       # glossy white helmet
 type = paint
@@ -365,7 +368,7 @@ let damp = smoothstep(-0.3, 0.3, fbm(x * 0.22 + 3, 7.7, z * 0.45))   # darker ne
 texture = (1 + 0.35 * grain + 0.22 * stains) * (1.15 - 0.45 * damp)
 shine = 0.04            # water film: reflections of street lamps and headlights
 fresnel = 1.0
-fuzz = 0.05             # reflections smeared by the grain: lights stretch towards the camera
+roughness = 0.18        # reflections smeared by the grain: lights stretch towards the camera
 bump = 0.00015 * fbm(x * 55, 0.7, z * 55)   # gravel
 bump_step = 0.0005
 
@@ -375,7 +378,7 @@ color = 0.060 0.060 0.065
 texture = 1 + 0.25 * fbm(x * 90, 0.3, z * 90) + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
 shine = 0.05
 fresnel = 1.0
-fuzz = 0.05
+roughness = 0.12
 bump = 0.0003 * fbm(x * 55, 0.7, z * 55)
 bump_step = 0.0005
 
@@ -384,7 +387,7 @@ type = paint
 color = 0.022 0.022 0.026
 shine = 0.03
 fresnel = 1.0
-fuzz = 0.0
+roughness = 0
 bump = 0.0004 * noise(x * 5, 0.4, z * 9)     # small ripples
 bump_step = 0.002
 
@@ -393,7 +396,7 @@ type = paint
 color = 0.018 0.018 0.02
 shine = 0.06
 fresnel = 1.0
-fuzz = 0.03
+roughness = 0.09
 
 [material gravel]       # shoulder: light, matte gravel
 type = diffuse
@@ -405,7 +408,7 @@ bump_step = 0.002
 [material galvanized]   # galvanized steel of the guardrails, tarnished and scratched
 type = metal
 color = 0.42 0.44 0.46
-fuzz = 0.35
+roughness = 0.32
 texture = 0.8 + 0.25 * fbm(x * 0.7, y * 30, z * 3)
 
 [material road_paint]   # slightly worn white lines
@@ -1840,3 +1843,51 @@ mirror = yes
 [region mirror_frame]
 when = mirror_edge(y, z) > 0.88
 material = trim
+
+# =====================================================================
+#  Rain
+#  During the exposure a drop falls a little and, seen from a camera
+#  that follows the car, rushes backwards like the scenery: it draws a
+#  thin streak. Each streak is a very thin cylinder.
+# =====================================================================
+
+[material rain]                 # catches the light of the headlights and street lamps
+type = diffuse
+color = 0.17 0.18 0.20
+
+[cylinder rain]
+repeat = k 1800
+from = -8+13*rand(k,71) 0.30+6*rand(k,72) -9+13*rand(k,73)
+to = -8+13*rand(k,71)-travel 0.02+6*rand(k,72) -9+13*rand(k,73)+0.04
+radius = 0.0015
+segments = 3
+material = rain
+shadow = no                     # far too thin for its shadow to be seen
+
+# Spray thrown up by the tires: a thin plume of streaks behind each wheel, rising and
+# widening as it trails away (rand(k,81) = how far along the plume; squared, so that
+# most of the water stays close to the tire).
+
+[material spray]
+type = diffuse
+color = 0.50 0.52 0.56
+
+[cylinder rear_spray]
+repeat = k 900
+from = rear_axle-0.25-2.6*sq(rand(k,81)) 0.03+(0.10+0.50*sq(rand(k,81)))*rand(k,82) track+(0.11+0.35*sq(rand(k,81)))*(2*rand(k,83)-1)
+to = rear_axle-0.70-2.6*sq(rand(k,81)) 0.07+(0.10+0.50*sq(rand(k,81)))*rand(k,82) track+(0.11+0.35*sq(rand(k,81)))*(2*rand(k,83)-1)
+radius = 0.0012
+segments = 3
+material = spray
+mirror = yes
+shadow = no
+
+[cylinder front_spray]
+repeat = k 250
+from = front_axle-0.25-1.4*sq(rand(k,84)) 0.03+(0.08+0.25*sq(rand(k,84)))*rand(k,85) track+0.05+(0.11+0.20*sq(rand(k,84)))*(2*rand(k,86)-1)
+to = front_axle-0.65-1.4*sq(rand(k,84)) 0.06+(0.08+0.25*sq(rand(k,84)))*rand(k,85) track+0.05+(0.11+0.20*sq(rand(k,84)))*(2*rand(k,86)-1)
+radius = 0.0012
+segments = 3
+material = spray
+mirror = yes
+shadow = no

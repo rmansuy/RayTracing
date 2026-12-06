@@ -22,8 +22,9 @@ struct Surface {
 
     // Follows one more ray, if it can still change the pixel noticeably.
     Color follow(const Point3& origin, const Vec3& direction, double share) const;
-    // Mirror-like bounce, optionally blurred by `fuzz`.
-    Color mirror(double fuzz, double share) const;
+    // Mirror-like bounce. With a `roughness`, the surface is made of tiny tilted mirrors
+    // (GGX microfacets): reflections blur, and stretch at grazing angles.
+    Color mirror(double roughness, double share) const;
 };
 
 // Light sent back along the ray, according to the material of the surface.

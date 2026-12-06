@@ -18,7 +18,7 @@ struct Material {
 
     Type type{Type::Diffuse};
     Color albedo{0.8, 0.8, 0.8};  // base color (tint for metal and glass, emitted light for Light)
-    double fuzz{0.0};             // Metal / Paint: 0 = sharp reflection, 1 = very blurry
+    double roughness{0.0};        // Metal / Paint: 0 = sharp reflection, 1 = very blurry (frosted)
     double ior{1.5};              // Glass: index of refraction (1.5 = glass, 1.33 = water)
     double shine{0.0};            // Paint: share of reflection when seen face-on
     double fresnel{1.0};          // Paint: how much the reflection grows at grazing angles (0..1)

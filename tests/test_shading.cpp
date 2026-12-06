@@ -167,3 +167,94 @@ TEST_CASE("Trace settings and sun come from [render], [sky] and [lighting]", "[w
     CHECK_THAT(w.sun.light.x, WithinAbs(2, 1e-12));
     CHECK_THAT(w.sun.radius, WithinAbs(std::tan(kPi / 180), 1e-12));
 }
+
+TEST_CASE("Rough reflections keep the light of an even sky", "[shading][roughness]") {
+    const std::string bright_sky = with(kMinimalScene, "red = 0\ngreen = 0\nblue = 0", "red = 1\ngreen = 1\nblue = 1");
+    auto ball = [&](const std::string& roughness) {
+        return world_of(bright_sky + "[material steel]\ntype = metal\ncolor = 0.8 0.8 0.8\nroughness = " + roughness +
+                        "\n[ellipsoid ball]\ncenter = 0 0 0\nradii = 1 1 1\nmaterial = steel\n");
+    };
+    // Under a sky that is the same everywhere, blurring the reflection changes nothing:
+    // a mirror gives exactly tint * sky, a rough surface the same or a little less
+    // (facets hidden by others), never more.
+    CHECK_THAT(seen(ball("0"), {0, 0, 5}, {0, 0, -1}, 1).x, WithinAbs(0.8, 1e-9));
+    // The rougher, the more facets hide one another: up to a fifth of the light at 0.6.
+    struct Case { const char* roughness; double face_on, grazing; };
+    for (const Case& c : {Case{"0.1", 0.99, 0.95}, Case{"0.3", 0.96, 0.85}, Case{"0.6", 0.78, 0.6}}) {
+        const double face_on = seen(ball(c.roughness), {0, 0, 5}, {0, 0, -1}, 4000).x;
+        CHECK(face_on <= 0.8 + 0.005);
+        CHECK(face_on > 0.8 * c.face_on);
+        const double grazing = seen(ball(c.roughness), {0.95, 0, 5}, {0, 0, -1}, 4000).x;
+        CHECK(grazing <= 0.8 + 0.01);
+        CHECK(grazing > 0.8 * c.grazing);
+    }
+    CHECK_THROWS_WITH(ball("1.5"), Catch::Matchers::ContainsSubstring("'roughness' must be between 0 and 1"));
+}
+
+TEST_CASE("Rough reflections stretch at grazing angles", "[shading][roughness]") {
+    // A small bright square lies far away on a rough floor seen at a low angle. Its
+    // reflection spreads much further along the line of sight than across it.
+    const World w = world_of(kMinimalScene +
+                             "[material wet]\ntype = metal\ncolor = 1 1 1\nroughness = 0.25\n"
+                             "[material neon]\ntype = light\ncolor = 1 1 1\n"
+                             "[plane floor]\ny = 0\nhalf_size = 200\nmaterial = wet\n"
+                             "[box lamp]\nmin = 19.5 0.5 -0.5\nmax = 20.5 1.5 0.5\nmaterial = neon\n");
+    const Point3 eye{0, 1, 0};
+    auto floor_at = [&](double x, double z) { return seen(w, eye, Vec3{x, 0, z} - eye, 3000).x; };
+    // The mirror image of the lamp is seen on the floor around x = 10. Moved by the same
+    // angle on the screen (about 2.9 degrees), the glow remains along the line of sight
+    // (nearer the eye) but is gone to the side.
+    const double centre = floor_at(10, 0);
+    const double nearer = floor_at(6.6, 0);  // 2.9 degrees lower on the screen
+    const double aside = floor_at(10, 0.51);  // 2.9 degrees to the side
+    CHECK(centre > 0.2);
+    CHECK(nearer > 3 * aside);
+}
+
+TEST_CASE("Lamps leave a stretched glint on a rough glossy floor", "[shading][roughness]") {
+    // Same view as above, with a lamp (a point light, never hit by a ray) instead of the
+    // bright square: its glint is found by aiming at the lamp from the floor.
+    const std::string floor = "[plane floor]\ny = 0\nhalf_size = 200\nmaterial = wet\n";
+    const std::string bulb = "[light bulb]\nposition = 20 1 0\nintensity = 100\ncolor = 1 1 1\n";
+    auto wet = [](const std::string& roughness) {
+        return "[material wet]\ntype = metal\ncolor = 1 1 1\nroughness = " + roughness + "\n";
+    };
+    const World lit = world_of(kMinimalScene + wet("0.25") + floor + bulb);
+    const World unlit = world_of(kMinimalScene + wet("0.25") + floor);
+    const World sharp = world_of(kMinimalScene + wet("0") + floor + bulb);
+    const World sharp_unlit = world_of(kMinimalScene + wet("0") + floor);
+    const Point3 eye{0, 1, 0};
+    auto glint = [&](const World& with, const World& without, double x, double z) {
+        return seen(with, eye, Vec3{x, 0, z} - eye, 3000).x - seen(without, eye, Vec3{x, 0, z} - eye, 3000).x;
+    };
+    const double centre = glint(lit, unlit, 10, 0);
+    const double nearer = glint(lit, unlit, 6.6, 0);
+    const double aside = glint(lit, unlit, 10, 0.51);
+    CHECK(centre > 0.2);
+    CHECK(centre > nearer);
+    CHECK(nearer > 3 * aside);
+    CHECK(aside >= 0);
+    // A sharp mirror shows no glint: a point light has no image to reflect.
+    CHECK(glint(sharp, sharp_unlit, 10, 0) == 0);
+}
+
+TEST_CASE("An object can be told to cast no shadow", "[shading][shadow]") {
+    const std::string sunny = with(kMinimalScene, "sun = 0", "sun = 1");
+    const std::string roof = "[box roof]\nmin = -1 2 -1\nmax = 1 2.1 1\nmaterial = floor\n";
+    const World solid = world_of(sunny + kFloor + roof);
+    const World ghost = world_of(sunny + kFloor + roof + "shadow = no\n");
+    const World sliding = world_of(sunny + kFloor + "[motion slide]\nshift = 4 0 0\n" + roof +
+                                   "shadow = no\nmotion = slide\n");
+    const Point3 under{0, 0.001, 0};
+    CHECK(visibility(solid, under, {0, 1, 0}, 0).x == 0);
+    CHECK(visibility(ghost, under, {0, 1, 0}, 0).x == 1);
+    CHECK(visibility(sliding, under, {0, 1, 0}, 0).x == 1);
+
+    // It is still seen, and still where its motion puts it.
+    const Ray up{under, {0, 1, 0}, 0};
+    const auto seen_ghost = closest_hit(ghost, up);
+    REQUIRE(seen_ghost);
+    CHECK_THAT(seen_ghost->t, WithinAbs(1.999, 1e-9));
+    CHECK(closest_hit(sliding, Ray{under, {0, 1, 0}, 0}));
+    CHECK_FALSE(closest_hit(sliding, Ray{under, {0, 1, 0}, 0.5}));
+}

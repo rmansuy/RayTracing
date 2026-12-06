@@ -22,7 +22,7 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
         m.type = Material::Type::Diffuse;
     } else if (type == "metal") {
         m.type = Material::Type::Metal;
-        m.fuzz = s.number("fuzz", 0.0);
+        m.roughness = s.between("roughness", 0, 1, 0.0);
     } else if (type == "glass") {
         m.type = Material::Type::Glass;
         m.ior = s.number("ior", 1.5);
@@ -32,7 +32,7 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
     } else if (type == "paint") {
         m.type = Material::Type::Paint;
         m.shine = s.number("shine");
-        m.fuzz = s.number("fuzz", 0.0);
+        m.roughness = s.between("roughness", 0, 1, 0.0);
         m.fresnel = s.number("fresnel", 1.0);
     } else if (type == "light") {
         m.type = Material::Type::Light;
@@ -113,8 +113,10 @@ public:
             if (part.mesh->triangle_count() == 0) continue;
             out.triangles += part.mesh->triangle_count();
             part.mesh->finalize();
-            if (part.moving) out.shapes.push_back(std::make_unique<Moving>(std::move(part.mesh), part.motion));
-            else out.shapes.push_back(std::move(part.mesh));
+            std::unique_ptr<Shape> shape = std::move(part.mesh);
+            if (part.moving) shape = std::make_unique<Moving>(std::move(shape), part.motion);
+            if (!part.shadow) shape = std::make_unique<Shadowless>(std::move(shape));
+            out.shapes.push_back(std::move(shape));
         }
         parts_.clear();
         return out;
@@ -137,10 +139,12 @@ private:
         std::unique_ptr<Mesh> mesh;
         Motion motion;
         bool moving = false;
+        bool shadow = true;  // false: the light goes past these objects (shadow = no)
     };
 
-    Mesh& new_part(const std::string& key, const std::optional<Motion>& motion) {
+    Mesh& new_part(const std::string& key, const std::optional<Motion>& motion, bool shadow = true) {
         Part part;
+        part.shadow = shadow;
         part.mesh = std::make_unique<Mesh>();
         for (const Material& m : material_list_) part.mesh->add_material(m);  // same numbers in every mesh
         if (motion) {
@@ -152,25 +156,28 @@ private:
         return *parts_.back().mesh;
     }
 
-    // Mesh receiving the copy `at` of the object: objects that move together share one.
+    // Mesh receiving the copy `at` of the object: objects that move together share one,
+    // apart from those that cast no shadow.
     Mesh& target(const Section& s, const Transform& at) {
         const auto spec = motion_of(config_, s);
-        if (!spec) return *parts_[0].mesh;
-        std::string key = s.text("motion");
-        Motion motion;
-        motion.shift = spec->shift;
-        if (spec->spin != 0) {  // turns around its own copy: one mesh per copy
+        const bool shadow = s.flag("shadow", true);
+        if (!spec && shadow) return *parts_[0].mesh;
+        std::string key = spec ? s.text("motion") : "";
+        if (!shadow) key += "/no shadow";
+        std::optional<Motion> motion;
+        if (spec) motion = Motion{spec->shift};
+        if (spec && spec->spin != 0) {  // turns around its own copy: one mesh per copy
             std::ostringstream id;
             id << '@' << at.offset.x << ',' << at.offset.y << ',' << at.offset.z << ',' << at.yaw << ','
                << at.mirrored;
             key += id.str();
-            motion.angle = spec->spin;
-            motion.center = at.offset;
+            motion->angle = spec->spin;
+            motion->center = at.offset;
             // Seen in a mirror, a wheel still rolls the same way.
-            motion.axis = (at.mirrored ? -1.0 : 1.0) * at.direction_to_world(spec->axis);
+            motion->axis = (at.mirrored ? -1.0 : 1.0) * at.direction_to_world(spec->axis);
         }
         if (const auto it = part_of_.find(key); it != part_of_.end()) return *parts_[it->second].mesh;
-        return new_part(key, motion);
+        return new_part(key, motion, shadow);
     }
 
     struct Region {

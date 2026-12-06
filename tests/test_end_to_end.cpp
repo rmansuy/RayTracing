@@ -133,7 +133,7 @@ shine = 0.05
 [material steel]
 type = metal
 color = 0.9 0.9 0.9
-fuzz = 0.05
+roughness = 0.12
 
 [material clear]
 type = glass

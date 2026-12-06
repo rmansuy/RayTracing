@@ -1,8 +1,8 @@
 # RayTracing
 
-A ray tracer written from scratch in C++20, with no dependencies (only the unit tests use Catch2, bundled in the repository), that renders a sports car on a wet track at night: street lamps in the fog, a driver at the wheel, motion blur and a photographic look.
+A ray tracer written from scratch in C++20, with no dependencies (only the unit tests use Catch2, bundled in the repository), that renders a sports car on a wet track on a rainy night: street lamps in the fog, a driver at the wheel, motion blur and a photographic look.
 
-![Night render: red sports car on a wet track, street lamps in the fog, motion blur](docs/night_render.jpg)
+![Night render: black sports car in the rain on a wet track, street lamps in the fog, lights reflected on the road, motion blur](docs/night_render.jpg)
 
 What makes the project unusual: **everything that is drawn is described in a text file**. The car, the scenery, the sky, the lights, the materials and the camera all live in [`data/scene.txt`](data/scene.txt), written as formulas. The program itself only contains a generic engine: ray computation, materials and basic shapes.
 
@@ -13,7 +13,7 @@ A digital camera records, for every pixel, the light that reaches the sensor fro
 1. **Camera rays.** For each pixel, a ray leaves the camera and goes through that pixel. The renderer finds the first object it hits (the *intersection*). With hundreds of rays per pixel, each slightly offset, edges are smooth and effects such as depth of field and motion blur appear naturally.
 2. **Shading.** At the hit point, the material decides what happens to the light:
    - a **matte** surface (asphalt, tyre, fabric) scatters light in every direction: the renderer sends *shadow rays* towards each light source to check whether it is visible (soft shadows come from aiming at random points of a light of a given size), plus a random ray to collect the light bounced by the surroundings (*indirect lighting*);
-   - a **mirror-like** surface (chrome, car varnish, water) sends one reflected ray, slightly scattered when the surface is rough;
+   - a **mirror-like** surface (chrome, car varnish, water) sends one reflected ray; a rough one (`roughness`, brushed metal, wet asphalt) is treated as a crowd of tiny tilted facets, which blurs the reflection and stretches the lights towards the viewer;
    - **glass** splits the ray into a reflected and a refracted part, in proportions given by the Fresnel equations.
 3. **Recursion.** Each new ray is traced the same way, so reflections of reflections, light seen through a window, or the glow of a street lamp on a wet road all come out of the same few rules. A ray that hits nothing returns the colour of the sky.
 4. **Monte Carlo averaging.** Many of these choices are random (which point of the light, which bounce direction, which moment of the exposure). Averaging many random samples per pixel converges to the physically correct image; too few samples leave visible grain, which is why the renderer also includes a denoiser.
@@ -69,7 +69,7 @@ To print the value of a formula written with the names defined in the scene:
 
 | File                                             | Content                                                                 |
 |--------------------------------------------------|-------------------------------------------------------------------------|
-| [`data/scene.txt`](data/scene.txt)               | foggy night after sunset: driver, street lamps, wet track, motion blur, HDR look |
+| [`data/scene.txt`](data/scene.txt)               | foggy, rainy night after sunset: driver, street lamps, wet track, rain and tire spray, motion blur, HDR look |
 | [`data/scene_day.txt`](data/scene_day.txt)       | the same car in daylight, under a photographed sky                      |
 | `data/sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | sky photo (Poly Haven, CC0 licence)                               |
 
@@ -80,7 +80,7 @@ To print the value of a formula written with the names defined in the scene:
 ## Engine features
 
 - **Geometry**: planes, boxes, ellipsoids, tori, cylinders and parametric surfaces (x, y, z as formulas of u, v), all turned into triangles. A bounding volume hierarchy (BVH, built with the surface area heuristic) keeps intersection tests fast with more than a million triangles.
-- **Materials**: matte, metal, solid glass, thin glass, varnished paint (with metallic flakes), emissive. Any material can have a colour texture and a surface relief (*bump*) given by formulas.
+- **Materials**: matte, metal, solid glass, thin glass, varnished paint (with metallic flakes), emissive. Reflections go from mirror-sharp to frosted with one `roughness` setting (GGX microfacets), which also draws the glints of the lamps on a wet road. Any material can have a colour texture and a surface relief (*bump*) given by formulas.
 - **Regions**: a formula changes the material of part of an object or cuts a hole in it (windows, air intakes, road markings, puddles, helmet visor).
 - **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces.
 - **Fog**: light is attenuated along every ray, with a density that can decrease with altitude; the fog scatters the light of the lamps (halos, light cones), of the moon and of the sky.
