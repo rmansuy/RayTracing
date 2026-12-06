@@ -15,7 +15,7 @@ std::optional<Hit> closest_hit(const World& world, const Ray& r) {
     std::optional<Hit> best;
     double closest = kInfinity;
     for (const auto& shape : world.objects) {
-        if (auto h = shape->intersect(r, world.epsilon, closest)) {
+        if (auto h = shape->intersect(r, world.settings.epsilon, closest)) {
             closest = h->t;
             best = h;
         }
@@ -28,7 +28,7 @@ Color visibility(const World& world, const Point3& from, const Vec3& towards_lig
     Color through{1, 1, 1};
     const Ray r{from, towards_light, time};
     for (const auto& shape : world.objects) {
-        through = through * shape->transmittance(r, world.epsilon, distance);
+        through = through * shape->transmittance(r, world.settings.epsilon, distance);
         if (brightest(through) <= 0) break;
     }
     return through;
@@ -37,26 +37,35 @@ Color visibility(const World& world, const Point3& from, const Vec3& towards_lig
 Color sky_color(const World& world, const Vec3& dir, bool with_sun) {
     Color c = world.sky.at(dir);
     if (with_sun) {
-        const double facing = dot(dir, world.sun_dir);
-        if (facing > 0) c += (world.sun_glow * std::pow(facing, world.sun_size)) * world.sun_color;
+        const double facing = dot(dir, world.sun.direction);
+        if (facing > 0) c += (world.sun.glow * std::pow(facing, world.sun.size)) * world.sun.color;
     }
     return c;
 }
 
+TraceSettings TraceSettings::read(const Config& config) {
+    TraceSettings t;
+    const Section& render = config.get("render");
+    t.max_depth = render.integer("max_depth");
+    t.epsilon = render.number("epsilon");
+    t.min_contribution = render.number("min_contribution", 0.01);
+    const Section& lighting = config.get("lighting");
+    t.bounces = lighting.integer("bounces", 2);
+    t.bounce_limit = lighting.number("bounce_limit", 4.0);
+    return t;
+}
+
 World build_world(const Config& config, std::size_t& triangles) {
     World world;
-    const Section& render_cfg = config.get("render");
-    world.max_depth = render_cfg.integer("max_depth");
-    world.epsilon = render_cfg.number("epsilon");
-    world.min_contribution = render_cfg.number("min_contribution", 0.01);
+    world.settings = TraceSettings::read(config);
     {
         const Section& s = config.get("sky");
         world.sky = Sky(s, config.shared_library());
-        world.sun_dir = unit_vector(s.vec3("sun_direction"));
-        make_basis(world.sun_dir, world.sun_u, world.sun_v);
-        world.sun_color = s.vec3("sun_color");
-        world.sun_glow = s.number("sun_glow");
-        world.sun_size = s.number("sun_size");
+        world.sun.direction = unit_vector(s.vec3("sun_direction"));
+        make_basis(world.sun.direction, world.sun.u, world.sun.v);
+        world.sun.color = s.vec3("sun_color");
+        world.sun.glow = s.number("sun_glow");
+        world.sun.size = s.number("sun_size");
 
         // Average light of the sky, used where the bounces are no longer followed
         // (about half of the sky is assumed to be hidden).
@@ -68,10 +77,8 @@ World build_world(const Config& config, std::size_t& triangles) {
     }
     {
         const Section& s = config.get("lighting");
-        world.sun_light = s.number("sun") * world.sun_color;
-        world.sun_radius = std::tan(s.number("sun_softness", 0.3) * kPi / 180.0);
-        world.bounces = s.integer("bounces", 2);
-        world.bounce_limit = s.number("bounce_limit", 4.0);
+        world.sun.light = s.number("sun") * world.sun.color;
+        world.sun.radius = std::tan(s.number("sun_softness", 0.3) * kPi / 180.0);
     }
     world.lamps = load_lamps(config);
     world.fog = load_fog(config, world.fill);

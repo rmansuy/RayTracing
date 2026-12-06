@@ -12,24 +12,34 @@
 #include "render/sky.h"
 #include "scene/config.h"
 
+// Limits of the path tracing, from the [render] and [lighting] sections.
+struct TraceSettings {
+    int max_depth = 10;             // longest chain of rays (reflections, panes of glass, bounces)
+    double epsilon = 0.001;         // avoids a ray re-hitting the surface it starts on
+    double min_contribution = 0.01; // rays that would change the pixel by less than this are not traced
+    int bounces = 2;                // how many times the light of the sky is followed from matte surface to matte surface
+    double bounce_limit = 4;        // brightest light a bounce can bring (avoids isolated white dots)
+
+    static TraceSettings read(const Config& config);
+};
+
+// The sun, from the [sky] and [lighting] sections.
+struct Sun {
+    Vec3 direction{0, 1, 0};  // unit vector towards the sun
+    Vec3 u, v;                // unit vectors across the sun's disc
+    double radius = 0;        // size of the disc (tangent of its angular radius): softness of the shadows
+    Color light{0, 0, 0};     // light received from the sun by a surface facing it
+    Color color{1, 1, 1};     // sun as seen in reflections...
+    double glow = 0, size = 1000;
+};
+
 // Everything the renderer needs besides the camera.
 struct World {
+    TraceSettings settings;
     Scene objects;
-    int max_depth;            // longest chain of rays (reflections, panes of glass, bounces)
-    double epsilon;           // avoids a ray re-hitting the surface it starts on
-    double min_contribution;  // rays that would change the pixel by less than this are not traced
-
     Sky sky;
-    Vec3 sun_dir;      // unit vector towards the sun
-    Vec3 sun_u, sun_v; // unit vectors across the sun's disc
-    double sun_radius; // size of the disc (tangent of its angular radius): softness of the shadows
-    Color sun_light;   // light received from the sun by a surface facing it
-    Color sun_color;   // sun as seen in reflections...
-    double sun_glow, sun_size;
-
-    int bounces;         // how many times the light of the sky is followed from matte surface to matte surface
-    double bounce_limit; // brightest light a bounce can bring (avoids isolated white dots)
-    Color fill;          // light assumed to come from everywhere once the bounces are used up
+    Sun sun;
+    Color fill;  // light assumed to come from everywhere once the bounces are used up
     std::vector<Lamp> lamps;
     Fog fog;
 };

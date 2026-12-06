@@ -152,3 +152,18 @@ TEST_CASE("Shadows of moving objects and through holes", "[shading][motion]") {
     CHECK(visibility(holed, {0, 0.001, 0}, {0, 1, 0}, 0).x == 1);
     CHECK(visibility(holed, {1, 0.001, 1}, {0, 1, 0}, 0).x == 0);
 }
+
+TEST_CASE("Trace settings and sun come from [render], [sky] and [lighting]", "[world]") {
+    const TraceSettings t = TraceSettings::read(load_text(kMinimalScene));
+    CHECK(t.max_depth == 8);
+    CHECK(t.epsilon == 0.0001);
+    CHECK(t.min_contribution == 0.01);  // default
+    CHECK(t.bounces == 0);
+    CHECK(t.bounce_limit == 4);  // default
+    const World w = world_of(with(with(kMinimalScene, "sun = 0", "sun = 2\nsun_softness = 1"), "sun_direction = 0 1 0",
+                                  "sun_direction = 0 3 4"));
+    CHECK_THAT(w.sun.direction.z, WithinAbs(0.8, 1e-12));
+    CHECK_THAT(dot(w.sun.u, w.sun.direction), WithinAbs(0, 1e-12));
+    CHECK_THAT(w.sun.light.x, WithinAbs(2, 1e-12));
+    CHECK_THAT(w.sun.radius, WithinAbs(std::tan(kPi / 180), 1e-12));
+}

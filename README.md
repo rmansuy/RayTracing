@@ -157,7 +157,7 @@ Each module is a header (`.h`, the interface) and, when it has real work to do, 
 | `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling, pixel grids (`pixel_grid.h`: `Image` and per-pixel data) |
 | `src/geometry/`  | materials, triangle mesh and BVH (`mesh`), basic shapes (`mesh_builders`), moving objects (`shapes.h`) |
 | `src/scene/`     | scene file reader (`config`), formula language (`expr`), HDR images, scene builder (`scene_loader`) |
-| `src/render/`    | sky, lamps, fog, world, camera, the path tracer itself (`integrator`) and the multithreaded loop (`renderer`) |
+| `src/render/`    | sky, lamps, fog, world (scene, sun and trace settings), camera, the path tracer itself (`integrator`), one shading function per kind of material (`materials`) and the multithreaded loop (`renderer`) |
 | `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop` (the whole chain from light to picture), PPM output |
 | `src/main.cpp`   | command line: loads the scene, renders, develops and writes the image                  |
 
