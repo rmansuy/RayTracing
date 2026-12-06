@@ -27,6 +27,15 @@ public:
         return Ray{origin, target - origin, time};
     }
 
+    // The numbers the rays are made of, for those who make the rays themselves.
+    const Point3& look_from() const { return look_from_; }
+    const Point3& pixel00() const { return pixel00_; }  // corner of the first pixel, on the plane in focus
+    const Vec3& pixel_du() const { return pixel_du_; }  // from a pixel to the next one, and to the one below
+    const Vec3& pixel_dv() const { return pixel_dv_; }
+    const Vec3& lens_u() const { return u_; }           // unit vectors across the lens
+    const Vec3& lens_v() const { return v_; }
+    double lens_radius() const { return lens_radius_; }
+
 private:
     Point3 look_from_, pixel00_;
     Vec3 u_, v_, pixel_du_, pixel_dv_;

@@ -1,0 +1,160 @@
+// The scene as tables for the graphics processor, checked here without one: walking the
+// tables must find what the engine finds.
+
+#include <catch_amalgamated.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <utility>
+
+#include "core/sampling.h"
+#include "geometry/mesh_builders.h"
+#include "geometry/objects.h"
+#include "gpu/tables.h"
+#include "helpers.h"
+#include "render/camera.h"
+
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+// A floor, a ball, a ring, and a box that slides and spins during the exposure.
+Scene some_scene() {
+    Scene scene;
+    scene.materials.list.resize(3);
+    Part still;
+    add_plane_y(still.mesh, -1, 20, 0);
+    add_ellipsoid(still.mesh, {0, 0, 0}, {1, 0.8, 1.2}, {}, 1, -1, 32, 16);
+    add_torus(still.mesh, {2.5, 0, 0}, {1, 0, 0}, {0, 0, 1}, 1, 0.3, {}, 2, -1, 32, 12);
+    still.mesh.finalize();
+    scene.parts.push_back(std::move(still));
+
+    Part box;
+    add_box(box.mesh, {-3.5, -0.5, -0.5}, {-2.5, 0.5, 0.5}, {}, 1);
+    box.mesh.finalize();
+    box.moving = true;
+    box.motion.shift = {0.5, 0.2, 0};
+    box.motion.angle = 0.8;
+    box.motion.axis = {0, 1, 0};
+    box.motion.center = {-3, 0, 0};
+    scene.parts.push_back(std::move(box));
+
+    scene.parts.emplace_back();  // a part with nothing in it
+    scene.parts.back().mesh.finalize();
+    return scene;
+}
+
+}  // namespace
+
+TEST_CASE("The tables hold the whole scene, part after part", "[gpu]") {
+    const Scene scene = some_scene();
+    const gpu::Tables tables = gpu::flatten(scene);
+    REQUIRE(tables.parts.size() == 3);
+    std::size_t triangles = 0;
+    for (const Part& part : scene.parts) triangles += part.mesh.triangle_count();
+    REQUIRE(tables.triangles.size() == triangles);
+
+    CHECK(tables.parts[0].root == 0);
+    CHECK(tables.parts[0].moving == 0);
+    CHECK(tables.parts[1].root == scene.parts[0].mesh.nodes().size());
+    CHECK(tables.parts[1].moving == 1);
+    CHECK(tables.parts[1].angle == 0.8f);
+    CHECK(tables.parts[2].root == gpu::kNothing);
+
+    // Every triangle is listed once, and every leaf points inside the table.
+    std::vector<int> seen(triangles, 0);
+    for (const gpu::Triangle& t : tables.triangles) {
+        REQUIRE(t.id < triangles);
+        ++seen[t.id];
+    }
+    for (const int n : seen) REQUIRE(n == 1);
+    std::size_t in_leaves = 0;
+    for (const gpu::Node& node : tables.nodes) {
+        if ((node.b & gpu::kLeaf) != 0) {
+            const std::uint32_t count = node.b & ~gpu::kLeaf;
+            REQUIRE(node.a + count <= triangles);
+            in_leaves += count;
+        } else {
+            REQUIRE(node.a < tables.nodes.size());
+            REQUIRE(node.b < tables.nodes.size());
+        }
+    }
+    CHECK(in_leaves == triangles);
+}
+
+TEST_CASE("Walking the tables finds the hits of the engine", "[gpu]") {
+    const Scene scene = some_scene();
+    const gpu::Tables tables = gpu::flatten(scene);
+
+    Rng rng(5);
+    const int count = 20000;
+    int hits = 0, on_moving = 0, differ = 0;
+    for (int i = 0; i < count; ++i) {
+        // From around the scene towards a point near its middle.
+        gpu::Ray flat{};
+        const Vec3 from = 8.0 * unit_vector(random_in_unit_sphere(rng) + Vec3{0, 0.4, 0});
+        const Vec3 to = Vec3{4 * random_double(rng) - 2, random_double(rng) - 0.5, 2 * random_double(rng) - 1};
+        const Vec3 dir = to - from;
+        flat.origin[0] = static_cast<float>(from.x);
+        flat.origin[1] = static_cast<float>(from.y);
+        flat.origin[2] = static_cast<float>(from.z);
+        flat.direction[0] = static_cast<float>(dir.x);
+        flat.direction[1] = static_cast<float>(dir.y);
+        flat.direction[2] = static_cast<float>(dir.z);
+        flat.time = static_cast<float>(random_double(rng) - 0.5);
+        // The engine is given the very same ray (the one single precision holds).
+        const Ray ray{{flat.origin[0], flat.origin[1], flat.origin[2]},
+                      {flat.direction[0], flat.direction[1], flat.direction[2]},
+                      flat.time};
+
+        const auto expected = closest_hit(scene, ray, 1e-4);
+        const gpu::FirstHit found = gpu::first_hit(tables, flat, 1e-4f);
+        if (expected.has_value() != (found.triangle != gpu::kNothing)) {
+            ++differ;  // a ray that grazes an edge may fall on either side
+            continue;
+        }
+        if (!expected) continue;
+        ++hits;
+        const gpu::Triangle& tri = tables.triangles[found.triangle];
+        if (std::abs(found.t - expected->t) > 1e-4) {
+            ++differ;
+            continue;
+        }
+        REQUIRE(tri.material == static_cast<std::uint32_t>(expected->material));
+        if (tri.id >= scene.parts[0].mesh.triangle_count()) ++on_moving;
+    }
+    CHECK(hits > count / 2);
+    CHECK(on_moving > 100);  // the moving box was met too, where it was at the time of the ray
+    CHECK(differ < count / 1000);
+}
+
+TEST_CASE("The rays of the tables are the rays of the renderer", "[gpu]") {
+    const int width = 64, height = 48, samples = 16;
+    const Camera camera(load_text("[camera]\nlook_from = 3 2 10\nlook_at = 0 0 0\nup = 0 1 0\nfov = 50\n"
+                                  "aperture = 0.3\nfocus_distance = 9\n")
+                            .get("camera"),
+                        width, height);
+    gpu::View view = gpu::make_view(camera, width, height, samples, 0.001);
+    CHECK(view.grid == 4);
+    CHECK(view.t_min == 0.001f);
+
+    for (std::uint32_t s : {0u, 5u, 15u}) {
+        view.sample = s;
+        for (std::uint32_t j = 0; j < static_cast<std::uint32_t>(height); j += 7) {
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); i += 5) {
+                // What the renderer does for this sample of this pixel.
+                Rng rng{s, std::uint64_t{j} * width + i};
+                const double du = (s % 4 + random_double(rng)) / 4, dv = (s / 4 + random_double(rng)) / 4;
+                const Ray expected = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
+                const double time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;
+
+                const gpu::Ray ray = gpu::camera_ray(view, i, j);
+                for (int k = 0; k < 3; ++k) {
+                    REQUIRE_THAT(ray.origin[k], WithinAbs(expected.origin[k], 1e-5));
+                    REQUIRE_THAT(ray.direction[k], WithinAbs(expected.direction[k], 1e-5));
+                }
+                REQUIRE_THAT(ray.time, WithinAbs(time, 1e-6));
+            }
+        }
+    }
+}

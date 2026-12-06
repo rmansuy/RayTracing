@@ -14,8 +14,8 @@ struct RenderResult {
 };
 
 // `with_guides`: also records what the pixels show, for the removal of the grain.
-// Each row has its own random seed, so the image is identical on every run, whatever
-// the number of threads. Progress is written to `progress`.
+// Each sample of each pixel has its own random numbers, so the image is identical on
+// every run, whatever the number of threads. Progress is written to `progress`.
 RenderResult render_image(const World& world, const Camera& camera, int width, int height,
                                  int samples_per_pixel, bool with_guides, unsigned thread_count,
                                  std::ostream& progress);

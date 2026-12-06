@@ -58,6 +58,19 @@ struct AABB {
 // a ray may hit. Materials are numbers in the table of materials of the scene.
 class Mesh {
 public:
+    struct Tri {
+        int v[3];
+        int material;
+        int shader;
+        bool smooth;
+    };
+
+    struct Node {
+        AABB box;
+        int left = -1, right = -1;  // children (inner node)
+        int start = 0, count = 0;   // range in order() (leaf, count > 0)
+    };
+
     int add_vertex(const Point3& p) {
         positions_.push_back(p);
         return static_cast<int>(positions_.size()) - 1;
@@ -85,6 +98,12 @@ public:
 
     std::size_t triangle_count() const { return tris_.size(); }
 
+    // The tables of the mesh, once finalized: the triangles, the tree of boxes (its root
+    // is the first node) and the order in which the leaves of the tree list the triangles.
+    const std::vector<Tri>& triangles() const { return tris_; }
+    const std::vector<Node>& nodes() const { return nodes_; }
+    const std::vector<int>& order() const { return order_; }
+
     // Call once after all geometry is added: computes smooth normals and builds the BVH.
     void finalize();
 
@@ -97,13 +116,6 @@ public:
 
 private:
     static constexpr int kStackSize = 96;
-
-    struct Tri {
-        int v[3];
-        int material;
-        int shader;
-        bool smooth;
-    };
 
     struct Shader {
         Transform at;
@@ -121,12 +133,6 @@ private:
         }
         return shader.fallback;
     }
-
-    struct Node {
-        AABB box;
-        int left = -1, right = -1;  // children (inner node)
-        int start = 0, count = 0;   // range in order_ (leaf, count > 0)
-    };
 
     Vec3 face_normal(const Tri& t) const {
         return cross(positions_[t.v[1]] - positions_[t.v[0]], positions_[t.v[2]] - positions_[t.v[0]]);
