@@ -25,7 +25,7 @@ fn brightest(c: vec3f) -> f32 { return max(c.x, max(c.y, c.z)); }
 
 // Share of the light (per color) that gets through along the ray between t_min and
 // t_max: nothing behind something opaque, tinted by the glass that is crossed.
-fn transmittance(ray: Ray, t_min: f32, t_max: f32, scratch: ptr<function, Scratch>) -> vec3f {
+fn transmittance(ray: Ray, t_min: f32, t_max: f32) -> vec3f {
     var through = vec3f(1.0);
     var stack: array<u32, STACK_SIZE>;
     for (var p = 0u; p < lighting.part_count; p++) {
@@ -72,7 +72,7 @@ fn transmittance(ray: Ray, t_min: f32, t_max: f32, scratch: ptr<function, Scratc
                 if (surface != NOTHING) {
                     // Whatever region the point is in, it stops the light: no formula to run.
                     if (surfaces[surface].opaque != 0u) { return vec3f(0.0); }
-                    material = material_at(surface, origin + t * direction, scratch);
+                    material = material_at(surface, origin + t * direction);
                     if (material == NOTHING) { continue; }
                 }
                 // Glass and lights do not stop the light; glass tints it.
@@ -87,8 +87,8 @@ fn transmittance(ray: Ray, t_min: f32, t_max: f32, scratch: ptr<function, Scratc
 }
 
 // Light let through from `origin` towards a light (unit vector), up to `distance`.
-fn visibility(origin: vec3f, towards: vec3f, time: f32, distance: f32, scratch: ptr<function, Scratch>) -> vec3f {
-    return transmittance(Ray(origin, towards, time), lighting.epsilon, distance, scratch);
+fn visibility(origin: vec3f, towards: vec3f, time: f32, distance: f32) -> vec3f {
+    return transmittance(Ray(origin, towards, time), lighting.epsilon, distance);
 }
 
 fn fog_density_at(y: f32) -> f32 {
@@ -134,14 +134,13 @@ fn beam(k: u32, out: vec3f) -> f32 {
 }
 
 // Color of the material at the point p of the object at rest.
-fn color_at(material: u32, p: vec3f, scratch: ptr<function, Scratch>) -> vec3f {
+fn color_at(material: u32, p: vec3f) -> vec3f {
     let m = materials[material];
     var c = m.albedo;
-    if (m.texture != NOTHING) { c = relief(m.texture, p, scratch) * c; }
+    if (m.texture != NOTHING) { c = relief(m.texture, p) * c; }
     if (m.photo != NOTHING) {
-        relief(m.photo_at, p, scratch);
-        let at = programs[m.photo_at].results;
-        c = c * picture_at(m.photo, (*scratch).slots[at], (*scratch).slots[at + 1u]);
+        let at = formula(m.photo_at, p);
+        c = c * picture_at(m.photo, at.x, at.y);
     }
     return c;
 }
@@ -173,8 +172,8 @@ fn receive(r: ptr<function, Received>, hit: SurfaceHit, dir: vec3f, towards: vec
     }
 }
 
-fn direct_light(ray: Ray, rng: ptr<function, Rng>, scratch: ptr<function, Scratch>) -> vec4f {
-    let hit = surface_hit(ray, lighting.epsilon, scratch);
+fn direct_light(ray: Ray, rng: ptr<function, Rng>) -> vec4f {
+    let hit = surface_hit(ray, lighting.epsilon);
     if (hit.triangle == NOTHING) { return vec4f(0.0); }
     let m = materials[hit.material];
     if (m.kind == LIGHT) { return vec4f(m.albedo, 1.0); }
@@ -183,7 +182,7 @@ fn direct_light(ray: Ray, rng: ptr<function, Rng>, scratch: ptr<function, Scratc
     let dir = unit(ray.direction);
     let n = hit.normal;
     let origin = hit.point + lighting.epsilon * n;
-    let albedo = color_at(hit.material, hit.local, scratch);
+    let albedo = color_at(hit.material, hit.local);
     let gain = brightest(albedo);
     var received = Received(vec3f(0.0), vec3f(0.0));
 
@@ -199,7 +198,7 @@ fn direct_light(ray: Ray, rng: ptr<function, Rng>, scratch: ptr<function, Scratc
         }
         let towards_sun = unit(lighting.sun_direction + lighting.sun_radius * (dx * lighting.sun_u + dy * lighting.sun_v));
         let sun = (fog_transmittance(origin, towards_sun, FAR) * lighting.sun_light) *
-                  visibility(origin, towards_sun, ray.time, FAR, scratch);
+                  visibility(origin, towards_sun, ray.time, FAR);
         if (brightest(sun) > 0.0) { receive(&received, hit, dir, lighting.sun_direction, facing_sun, sun); }
     }
     // Every lamp, aimed at a random point of its ball.
@@ -224,7 +223,7 @@ fn direct_light(ray: Ray, rng: ptr<function, Rng>, scratch: ptr<function, Scratc
         // Lamps too far or too weak to matter here are not tested for shadows.
         if (facing * share * brightest(lamp.power) * gain < 1e-4) { continue; }
         share *= fog_transmittance(origin, towards, distance);
-        let in = (share * lamp.power) * visibility(origin, towards, ray.time, distance - lamp.radius, scratch);
+        let in = (share * lamp.power) * visibility(origin, towards, ray.time, distance - lamp.radius);
         if (brightest(in) > 0.0) { receive(&received, hit, dir, towards, facing, in); }
     }
 
@@ -242,7 +241,6 @@ fn direct_light(ray: Ray, rng: ptr<function, Rng>, scratch: ptr<function, Scratc
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= view.width || id.y >= view.height) { return; }
     var rng: Rng;
-    var scratch: Scratch;
     let ray = camera_ray(id.x, id.y, &rng);
-    lights[id.y * view.width + id.x] = direct_light(ray, &rng, &scratch);
+    lights[id.y * view.width + id.x] = direct_light(ray, &rng);
 }

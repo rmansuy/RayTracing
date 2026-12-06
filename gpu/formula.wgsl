@@ -1,10 +1,9 @@
-// The machine that computes the formulas of the scene file (core/formula.h), and the
-// regions of the surfaces. Follows gpu::run_program and gpu::material_at
-// (src/gpu/tables.cpp) step by step. The tables it reads are declared with the others,
-// in the shader that uses it.
-
-const MAX_STACK = 64;
-const MAX_SLOTS = 256;
+// What the formulas of the scene file are made of (core/formula.h): power, noise, curves,
+// pictures; and the regions of the surfaces, which follow gpu::material_at
+// (src/gpu/tables.cpp). The formulas themselves come after this file, as the function
+// formula(program, p): either translated into this language when the scene is loaded
+// (src/gpu/formula_wgsl.h), or run one instruction at a time (formula_interpreter.wgsl).
+// The tables read here are declared with the others, in scene.wgsl.
 
 struct Instr { op: u32, arg: u32 }
 struct Program { first: u32, count: u32, results: u32, slots: u32 }
@@ -137,105 +136,22 @@ fn picture_at(image: u32, u: f32, v: f32) -> vec3f {
            ty * ((1.0 - tx) * pixel(range, x0, y1) + tx * pixel(range, x1, y1));
 }
 
-// How many values each builtin takes, in the order of expr::BuiltinId.
-fn builtin_args(id: u32) -> i32 {
-    switch id {
-        case 3u, 12u, 13u, 14u, 15u, 21u, 25u { return 2; }
-        case 16u, 22u, 23u, 24u, 27u, 28u { return 3; }
-        default { return 1; }
-    }
+fn signed_power(a: f32, b: f32) -> f32 {
+    let p = power(abs(a), b);
+    return select(p, -p, a < 0.0);
 }
 
-fn call_builtin(id: u32, a: f32, b: f32, c: f32) -> f32 {
-    switch id {
-        case 0u { return abs(a); }
-        case 1u { return sqrt(a); }
-        case 2u { return a * a; }
-        case 3u { return power(a, b); }
-        case 4u { return exp(a); }
-        case 5u { return log(a); }
-        case 6u { return sin(a); }
-        case 7u { return cos(a); }
-        case 8u { return tan(a); }
-        case 9u { return asin(a); }
-        case 10u { return acos(a); }
-        case 11u { return atan(a); }
-        case 12u { return atan2(a, b); }
-        case 13u { return sqrt(a * a + b * b); }
-        case 14u { return min(a, b); }
-        case 15u { return max(a, b); }
-        case 16u { return min(max(a, b), c); }
-        case 17u { return floor(a); }
-        case 18u { return ceil(a); }
-        case 19u { return sign(a) * floor(abs(a) + 0.5); }
-        case 20u { return sign(a); }
-        case 21u {
-            let p = power(abs(a), b);
-            return select(p, -p, a < 0.0);
-        }
-        case 22u {
-            let t = min(max((c - a) / (b - a), 0.0), 1.0);
-            return t * t * (3.0 - 2.0 * t);
-        }
-        case 23u { return a + (b - a) * c; }
-        case 24u { return select(c, b, a != 0.0); }
-        case 25u { return a - b * floor(a / b); }
-        case 26u { return a * 0.017453292519943295; }
-        case 27u { return noise3(a, b, c); }
-        case 28u { return fbm3(a, b, c); }
-        default { return 0.0; }
-    }
+fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
+    let t = min(max((x - a) / (b - a), 0.0), 1.0);
+    return t * t * (3.0 - 2.0 * t);
 }
 
-// What a formula works on: its table of values (the first ones hold its parameters) and
-// its stack. Made once for each ray and lent to every formula: making them costs time.
-struct Scratch { slots: array<f32, MAX_SLOTS>, st: array<f32, MAX_STACK> }
+fn round_away(a: f32) -> f32 { return sign(a) * floor(abs(a) + 0.5); }
 
-// Runs a formula on its table of values.
-fn run_program(program: u32, scratch: ptr<function, Scratch>) {
-    let p = programs[program];
-    var sp = 0;
-    for (var pc = p.first; pc < p.first + p.count; pc++) {
-        let in = code[pc];
-        switch in.op {
-            case 0u { (*scratch).st[sp] = bitcast<f32>(in.arg); sp++; }
-            case 1u { (*scratch).st[sp] = (*scratch).slots[in.arg]; sp++; }
-            case 2u { sp--; (*scratch).slots[in.arg] = (*scratch).st[sp]; }
-            case 3u { sp--; (*scratch).st[sp - 1] += (*scratch).st[sp]; }
-            case 4u { sp--; (*scratch).st[sp - 1] -= (*scratch).st[sp]; }
-            case 5u { sp--; (*scratch).st[sp - 1] *= (*scratch).st[sp]; }
-            case 6u { sp--; (*scratch).st[sp - 1] /= (*scratch).st[sp]; }
-            case 7u { sp--; (*scratch).st[sp - 1] = power((*scratch).st[sp - 1], (*scratch).st[sp]); }
-            case 8u { (*scratch).st[sp - 1] = -(*scratch).st[sp - 1]; }
-            case 9u { (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] == 0.0); }
-            case 10u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] < (*scratch).st[sp]); }
-            case 11u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] > (*scratch).st[sp]); }
-            case 12u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] <= (*scratch).st[sp]); }
-            case 13u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] >= (*scratch).st[sp]); }
-            case 14u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] == (*scratch).st[sp]); }
-            case 15u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] != (*scratch).st[sp]); }
-            case 16u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] != 0.0 && (*scratch).st[sp] != 0.0); }
-            case 17u { sp--; (*scratch).st[sp - 1] = truth((*scratch).st[sp - 1] != 0.0 || (*scratch).st[sp] != 0.0); }
-            case 18u {
-                let args = builtin_args(in.arg);
-                sp -= args;
-                // Values past the ones the builtin takes are read but not used.
-                (*scratch).st[sp] = call_builtin(in.arg, (*scratch).st[sp], (*scratch).st[min(sp + 1, MAX_STACK - 1)], (*scratch).st[min(sp + 2, MAX_STACK - 1)]);
-                sp++;
-            }
-            case 19u { (*scratch).st[sp - 1] = spline(in.arg, (*scratch).st[sp - 1]); }
-            case 20u {
-                sp--;
-                let c = picture_at(in.arg, (*scratch).st[sp - 1], (*scratch).st[sp]);
-                (*scratch).st[sp - 1] = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;  // brightness
-            }
-            default {}
-        }
-    }
-}
+fn brightness(c: vec3f) -> f32 { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }
 
 // Material of a surface with regions at the point p, or NOTHING for a hole.
-fn material_at(surface: u32, p: vec3f, scratch: ptr<function, Scratch>) -> u32 {
+fn material_at(surface: u32, p: vec3f) -> u32 {
     let s = surfaces[surface];
     // The point as it was before the object was put in its place.
     let d = p - s.offset;
@@ -243,11 +159,7 @@ fn material_at(surface: u32, p: vec3f, scratch: ptr<function, Scratch>) -> u32 {
     let q = vec3f(s.cos_yaw * d.x - s.sin_yaw * d.z, d.y, select(z, -z, s.mirrored != 0u));
     for (var k = s.first; k < s.first + s.count; k++) {
         let region = regions[surface_regions[k]];
-        (*scratch).slots[0] = q.x;
-        (*scratch).slots[1] = q.y;
-        (*scratch).slots[2] = q.z;
-        run_program(region.program, scratch);
-        if ((*scratch).slots[programs[region.program].results] != 0.0) { return region.material; }
+        if (formula(region.program, q).x != 0.0) { return region.material; }
     }
     return s.fallback;
 }

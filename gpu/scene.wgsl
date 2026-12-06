@@ -1,7 +1,7 @@
 // The scene on the graphics processor: its tables (the ones of src/gpu/tables.h), the
 // rays of the camera, the first triangle a ray meets and what the surface is like there.
 // Follows gpu::camera_ray, gpu::first_hit and gpu::surface_hit (src/gpu/tables.cpp) step
-// by step. Needs rng.wgsl and formula.wgsl before it; the shader that comes after says
+// by step. Needs rng.wgsl, formula.wgsl and the formulas before it; the shader that comes after says
 // what is computed for each pixel.
 
 const LEAF = 0x80000000u;
@@ -142,7 +142,7 @@ fn to_rest(p: u32, ray: Ray) -> Ray {
     return Ray(origin, direction, ray.time);
 }
 
-fn first_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> FirstHit {
+fn first_hit(ray: Ray, t_min: f32) -> FirstHit {
     var best = FirstHit(FAR, NOTHING, 0.0, 0.0, NOTHING, 0u);
     var stack_node: array<u32, STACK_SIZE>;
     var stack_t: array<f32, STACK_SIZE>;
@@ -185,7 +185,7 @@ fn first_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> FirstHit 
                     var material = triangles[k].material;
                     let surface = triangles[k].surface;
                     if (surface != NOTHING) {
-                        material = material_at(surface, origin + t * direction, scratch);
+                        material = material_at(surface, origin + t * direction);
                         if (material == NOTHING) { continue; }  // hole: the ray goes through
                     }
                     best = FirstHit(t, k, u, v, material, p);
@@ -218,20 +218,14 @@ fn first_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> FirstHit 
 }
 
 // Height of the relief of a material at the point p.
-fn relief(program: u32, p: vec3f, scratch: ptr<function, Scratch>) -> f32 {
-    (*scratch).slots[0] = p.x;
-    (*scratch).slots[1] = p.y;
-    (*scratch).slots[2] = p.z;
-    run_program(program, scratch);
-    return (*scratch).slots[programs[program].results];
-}
+fn relief(program: u32, p: vec3f) -> f32 { return formula(program, p).x; }
 
 // Normal n tilted by the relief around the point p, for a ray arriving along `dir`.
-fn bumped_normal(program: u32, e: f32, p: vec3f, n: vec3f, dir: vec3f, scratch: ptr<function, Scratch>) -> vec3f {
-    let h = relief(program, p, scratch);
-    var slope = vec3f((relief(program, p + vec3f(e, 0.0, 0.0), scratch) - h) / e,
-                      (relief(program, p + vec3f(0.0, e, 0.0), scratch) - h) / e,
-                      (relief(program, p + vec3f(0.0, 0.0, e), scratch) - h) / e);
+fn bumped_normal(program: u32, e: f32, p: vec3f, n: vec3f, dir: vec3f) -> vec3f {
+    let h = relief(program, p);
+    var slope = vec3f((relief(program, p + vec3f(e, 0.0, 0.0)) - h) / e,
+                      (relief(program, p + vec3f(0.0, e, 0.0)) - h) / e,
+                      (relief(program, p + vec3f(0.0, 0.0, e)) - h) / e);
     slope = slope - dot(slope, n) * n;  // keep only the slope along the surface
     let tilted = n - slope;
     if (!(dot(tilted, tilted) > 1e-12)) { return n; }
@@ -239,8 +233,8 @@ fn bumped_normal(program: u32, e: f32, p: vec3f, n: vec3f, dir: vec3f, scratch: 
     return select(n, b, dot(b, dir) < 0.0);  // never tilted away from the viewer
 }
 
-fn surface_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> SurfaceHit {
-    let first = first_hit(ray, t_min, scratch);
+fn surface_hit(ray: Ray, t_min: f32) -> SurfaceHit {
+    let first = first_hit(ray, t_min);
     var hit = SurfaceHit(first.t, first.triangle, first.material, 0u, vec3f(0.0), vec3f(0.0), vec3f(0.0));
     if (first.triangle == NOTHING) { return hit; }
 
@@ -262,7 +256,7 @@ fn surface_hit(ray: Ray, t_min: f32, scratch: ptr<function, Scratch>) -> Surface
     if (dot(rest.direction, n) >= 0.0) { n = facing; }
     let m = materials[first.material];
     if (m.bump != NOTHING) {
-        n = bumped_normal(m.bump, m.bump_step, rest.origin + first.t * rest.direction, n, unit(rest.direction), scratch);
+        n = bumped_normal(m.bump, m.bump_step, rest.origin + first.t * rest.direction, n, unit(rest.direction));
     }
     // Back to the world, for a part that moves.
     if (part.moving != 0u && part.angle != 0.0) { n = turned(n, part.axis, part.angle * ray.time); }

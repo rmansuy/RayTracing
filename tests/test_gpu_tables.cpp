@@ -4,13 +4,17 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <bit>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "core/color.h"
 #include "core/sampling.h"
 #include "geometry/mesh_builders.h"
 #include "geometry/objects.h"
+#include "gpu/formula_wgsl.h"
 #include "gpu/tables.h"
 #include "helpers.h"
 #include "render/camera.h"
@@ -386,4 +390,46 @@ TEST_CASE("The direct light found by walking the tables is the light of the engi
     CHECK(glowing > 20);
     CHECK(differ < rays / 100);  // edges of the objects and of the shadows
     for (int k = 0; k < 3; ++k) CHECK_THAT(tables_sum[k] / engine_sum[k], WithinAbs(1, 0.005));
+}
+
+TEST_CASE("Formulas are written out in the shading language", "[gpu][formula]") {
+    using expr::Op;
+    auto instr = [](Op op, std::uint32_t arg = 0) { return gpu::Instr{static_cast<std::uint32_t>(op), arg}; };
+    auto constant = [&](float value) { return instr(Op::Const, std::bit_cast<std::uint32_t>(value)); };
+
+    // slot 3 = -2 * x + 3; slot 4 = min(slot 3, y) < 0.5
+    gpu::Tables tables;
+    tables.code = {constant(-2), instr(Op::Load, 0), instr(Op::Mul), constant(3), instr(Op::Add), instr(Op::Store, 3),
+                   instr(Op::Load, 3), instr(Op::Load, 1), instr(Op::Builtin, expr::kMin), constant(0.5f), instr(Op::Lt),
+                   instr(Op::Store, 4)};
+    tables.programs = {{0, 12, 3, 5}};
+    const std::string text = gpu::formulas_to_wgsl(tables);
+    using Catch::Matchers::ContainsSubstring;
+    CHECK_THAT(text, ContainsSubstring("fn formula_0(p: vec3f) -> vec2f {"));
+    CHECK_THAT(text, ContainsSubstring("var s0 = p.x;"));
+    CHECK_THAT(text, ContainsSubstring("let t0 = (-2.0);"));
+    CHECK_THAT(text, ContainsSubstring("let t2 = (t0 * t1);"));
+    CHECK_THAT(text, ContainsSubstring("s3 = t4;"));
+    CHECK_THAT(text, ContainsSubstring("let t7 = min(t5, t6);"));
+    CHECK_THAT(text, ContainsSubstring("let t9 = truth(t7 < t8);"));
+    CHECK_THAT(text, ContainsSubstring("return vec2f(s3, s4);"));
+    CHECK_THAT(text, ContainsSubstring("case 0u { return formula_0(p); }"));
+
+    // A formula that takes more values than it has is refused.
+    tables.code = {constant(1), instr(Op::Add)};
+    tables.programs = {{0, 2, 3, 4}};
+    CHECK_THROWS_AS(gpu::formulas_to_wgsl(tables), std::runtime_error);
+    tables.code = {constant(1), instr(Op::Store, 9)};
+    CHECK_THROWS_AS(gpu::formulas_to_wgsl(tables), std::runtime_error);
+
+    // Every formula of a real scene goes through, one function each.
+    std::size_t triangles = 0;
+    const World world = build_world(load_text(kRegionScene), triangles);
+    const gpu::Tables scene = gpu::flatten(world);
+    const std::string all = gpu::formulas_to_wgsl(scene);
+    for (std::size_t i = 0; i < scene.programs.size(); ++i)
+        CHECK_THAT(all, ContainsSubstring("fn formula_" + std::to_string(i) + "(p: vec3f)"));
+    CHECK_THAT(all, ContainsSubstring("fbm3("));
+    CHECK_THAT(all, ContainsSubstring("spline(0u, "));
+    CHECK_THAT(all, ContainsSubstring("smooth_step("));
 }

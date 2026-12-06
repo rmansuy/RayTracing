@@ -132,8 +132,6 @@ $(BUILD)/gpu_probe: gpu/gpu_probe.cpp gpu/device.h src/core/sampling.h $(WGPU_DI
 	@mkdir -p $(BUILD)
 	$(CXX) $(GPU_FLAGS) $< $(GPU_LINK) -o $@
 
-GPU_SHADERS := $(wildcard gpu/*.wgsl)
-
 # Camera rays and the surface each one lands on, on the graphics processor, compared with
 # the processor's; writes gpu_hits.ppm.
 gpu-hits: $(BUILD)/gpu_hits

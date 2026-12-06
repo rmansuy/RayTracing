@@ -38,14 +38,13 @@ int main() {
 
     const std::string rng_shader = gpu::read_shaders({"gpu/rng.wgsl"});
     if (rng_shader.empty()) return 1;
-    const WGPUComputePipeline pipeline = gpu::make_pipeline(*device, rng_shader + kMain);
-    if (!pipeline) return 1;
-
     const std::uint32_t count = 1u << 20;  // numbers to compute
     const std::uint64_t bytes = std::uint64_t{count} * sizeof(std::uint32_t);
     const WGPUBuffer numbers = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, bytes);
-    gpu::run(*device, pipeline, gpu::bind(*device, pipeline, {{0, numbers}}), count / 4 / 64, 1, numbers, copy);
+    const gpu::Shader program = gpu::make_shader(*device, rng_shader + kMain, {{0, numbers, gpu::Use::Write}});
+    if (!program) return 1;
+    gpu::run(*device, program, count / 4 / 64, 1, numbers, copy);
     std::vector<std::uint32_t> found;
     if (!gpu::read_back(*device, copy, found)) return 1;
 

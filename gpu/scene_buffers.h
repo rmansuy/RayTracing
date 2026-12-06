@@ -14,7 +14,7 @@ inline constexpr std::uint32_t kViewBinding = 0, kHitsBinding = 4, kLampsBinding
 
 // The tables gpu/scene.wgsl reads; `view_buffer` is the one that changes at each sample.
 inline std::vector<Bound> scene_buffers(const Device& d, const Tables& t, WGPUBuffer view_buffer) {
-    return {{kViewBinding, view_buffer},
+    return {{kViewBinding, view_buffer, Use::Constants},
             {1, make_table(d, t.nodes)},
             {2, make_table(d, t.triangles)},
             {3, make_table(d, t.parts)},
@@ -29,7 +29,7 @@ inline std::vector<Bound> scene_buffers(const Device& d, const Tables& t, WGPUBu
             {13, make_table(d, t.pixels)},
             {14, make_table(d, t.corners)},
             {15, make_table(d, t.materials)},
-            {16, make_buffer(d, WGPUBufferUsage_Uniform, sizeof t.lighting, &t.lighting)}};
+            {16, make_buffer(d, WGPUBufferUsage_Uniform, sizeof t.lighting, &t.lighting), Use::Constants}};
 }
 
 }  // namespace gpu

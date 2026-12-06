@@ -104,24 +104,6 @@ inline std::string read_shaders(std::initializer_list<std::string> paths) {
     return all;
 }
 
-// Compute pipeline running the function `main` of the shader; null if it has errors.
-inline WGPUComputePipeline make_pipeline(const Device& d, const std::string& shader) {
-    WGPUShaderSourceWGSL source = {};
-    source.chain.sType = WGPUSType_ShaderSourceWGSL;
-    source.code = view_of(shader);
-    WGPUShaderModuleDescriptor module_wanted = {};
-    module_wanted.nextInChain = &source.chain;
-    const WGPUShaderModule module = wgpuDeviceCreateShaderModule(d.device, &module_wanted);
-    if (failed || !module) return nullptr;
-
-    static const std::string entry = "main";
-    WGPUComputePipelineDescriptor pipeline_wanted = {};
-    pipeline_wanted.compute.module = module;
-    pipeline_wanted.compute.entryPoint = view_of(entry);
-    const WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(d.device, &pipeline_wanted);
-    return failed ? nullptr : pipeline;
-}
-
 // A buffer of the graphics processor, filled with `data` if given.
 inline WGPUBuffer make_buffer(const Device& d, WGPUBufferUsage usage, std::uint64_t bytes, const void* data = nullptr) {
     WGPUBufferDescriptor wanted = {};
@@ -143,37 +125,82 @@ WGPUBuffer make_table(const Device& d, const std::vector<T>& rows) {
     return make_buffer(d, WGPUBufferUsage_Storage, rows.size() * sizeof(T), rows.data());
 }
 
-// A buffer and the binding number the shader knows it by.
+// A buffer, the binding number the shader knows it by and what the shader does with it.
+enum class Use { Constants, Read, Write };  // var<uniform>, var<storage, read>, var<storage, read_write>
 struct Bound {
     std::uint32_t binding;
     WGPUBuffer buffer;
+    Use use = Use::Read;
 };
 
-// Gives the pipeline its buffers. Only the ones its shader really uses may be given.
-inline WGPUBindGroup bind(const Device& d, WGPUComputePipeline pipeline, const std::vector<Bound>& buffers) {
+// A shader ready to run with its buffers.
+struct Shader {
+    WGPUComputePipeline pipeline = nullptr;
+    WGPUBindGroup group = nullptr;
+
+    explicit operator bool() const { return pipeline && group; }
+};
+
+// Compute pipeline running the function `main` of the shader on the given buffers (the
+// shader need not use them all); empty if the shader has errors.
+inline Shader make_shader(const Device& d, const std::string& shader, const std::vector<Bound>& buffers) {
+    WGPUShaderSourceWGSL source = {};
+    source.chain.sType = WGPUSType_ShaderSourceWGSL;
+    source.code = view_of(shader);
+    WGPUShaderModuleDescriptor module_wanted = {};
+    module_wanted.nextInChain = &source.chain;
+    const WGPUShaderModule module = wgpuDeviceCreateShaderModule(d.device, &module_wanted);
+    if (failed || !module) return {};
+
+    std::vector<WGPUBindGroupLayoutEntry> slots;
     std::vector<WGPUBindGroupEntry> entries;
     for (const Bound& bound : buffers) {
+        WGPUBindGroupLayoutEntry slot = {};
+        slot.binding = bound.binding;
+        slot.visibility = WGPUShaderStage_Compute;
+        slot.buffer.type = bound.use == Use::Constants ? WGPUBufferBindingType_Uniform
+                           : bound.use == Use::Read    ? WGPUBufferBindingType_ReadOnlyStorage
+                                                       : WGPUBufferBindingType_Storage;
+        slots.push_back(slot);
         WGPUBindGroupEntry entry = {};
         entry.binding = bound.binding;
         entry.buffer = bound.buffer;
         entry.size = wgpuBufferGetSize(bound.buffer);
         entries.push_back(entry);
     }
-    WGPUBindGroupDescriptor wanted = {};
-    wanted.layout = wgpuComputePipelineGetBindGroupLayout(pipeline, 0);
-    wanted.entryCount = entries.size();
-    wanted.entries = entries.data();
-    return wgpuDeviceCreateBindGroup(d.device, &wanted);
+    WGPUBindGroupLayoutDescriptor slots_wanted = {};
+    slots_wanted.entryCount = slots.size();
+    slots_wanted.entries = slots.data();
+    const WGPUBindGroupLayout group_layout = wgpuDeviceCreateBindGroupLayout(d.device, &slots_wanted);
+    WGPUPipelineLayoutDescriptor layout_wanted = {};
+    layout_wanted.bindGroupLayoutCount = 1;
+    layout_wanted.bindGroupLayouts = &group_layout;
+    const WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(d.device, &layout_wanted);
+
+    static const std::string entry_point = "main";
+    WGPUComputePipelineDescriptor pipeline_wanted = {};
+    pipeline_wanted.layout = layout;
+    pipeline_wanted.compute.module = module;
+    pipeline_wanted.compute.entryPoint = view_of(entry_point);
+    Shader program;
+    program.pipeline = wgpuDeviceCreateComputePipeline(d.device, &pipeline_wanted);
+
+    WGPUBindGroupDescriptor group_wanted = {};
+    group_wanted.layout = group_layout;
+    group_wanted.entryCount = entries.size();
+    group_wanted.entries = entries.data();
+    program.group = wgpuDeviceCreateBindGroup(d.device, &group_wanted);
+    return failed ? Shader{} : program;
 }
 
-// Runs the pipeline over groups_x * groups_y work groups, then copies `results` into
+// Runs the program over groups_x * groups_y work groups, then copies `results` into
 // `copy` (a buffer made with MapRead | CopyDst) so that it can be read back.
-inline void run(const Device& d, WGPUComputePipeline pipeline, WGPUBindGroup group, std::uint32_t groups_x,
-                std::uint32_t groups_y, WGPUBuffer results, WGPUBuffer copy) {
+inline void run(const Device& d, const Shader& program, std::uint32_t groups_x, std::uint32_t groups_y,
+                WGPUBuffer results, WGPUBuffer copy) {
     const WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(d.device, nullptr);
     const WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
-    wgpuComputePassEncoderSetPipeline(pass, pipeline);
-    wgpuComputePassEncoderSetBindGroup(pass, 0, group, 0, nullptr);
+    wgpuComputePassEncoderSetPipeline(pass, program.pipeline);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, program.group, 0, nullptr);
     wgpuComputePassEncoderDispatchWorkgroups(pass, groups_x, groups_y, 1);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);

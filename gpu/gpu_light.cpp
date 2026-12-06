@@ -23,6 +23,7 @@
 #include "core/color.h"
 #include "core/sampling.h"
 #include "device.h"
+#include "gpu/formula_wgsl.h"
 #include "gpu/tables.h"
 #include "image/develop.h"
 #include "image/ppm.h"
@@ -69,26 +70,32 @@ int run(int argc, char* argv[]) {
     std::printf("%s: %dx%d, %d samples/pixel, %zu triangles, %zu lamps, on %s through %s\n", scene_path, width, height,
                 samples, tables.triangles.size(), tables.lamps.size(), device->name.c_str(), device->backend.c_str());
 
-    const std::string shader = gpu::read_shaders({"gpu/rng.wgsl", "gpu/formula.wgsl", "gpu/scene.wgsl", "gpu/light.wgsl"});
-    if (shader.empty()) return 1;
-    const WGPUComputePipeline pipeline = gpu::make_pipeline(*device, shader);
-    if (!pipeline) return 1;
-
+    // The formulas of the scene are translated into the shading language, unless asked
+    // to run them one instruction at a time (slow; to check the translation).
+    const bool interpret = std::getenv("GPU_INTERPRET") != nullptr;
+    const std::string before = gpu::read_shaders({"gpu/rng.wgsl", "gpu/formula.wgsl"});
+    const std::string formulas = interpret ? gpu::read_shaders({"gpu/formula_interpreter.wgsl"}) : gpu::formulas_to_wgsl(tables);
+    const std::string after = gpu::read_shaders({"gpu/scene.wgsl", "gpu/light.wgsl"});
+    if (before.empty() || formulas.empty() || after.empty()) return 1;
+    const std::string shader = before + formulas + after;
+    std::printf("Formulas: %zu, %s\n", tables.programs.size(), interpret ? "run one instruction at a time" : "translated into the shading language");
     const WGPUBuffer view_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Uniform, sizeof view, &view);
     const std::uint64_t light_bytes = pixels * sizeof(gpu::Light);
     const WGPUBuffer lights_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, light_bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, light_bytes);
     std::vector<gpu::Bound> buffers = gpu::scene_buffers(*device, tables, view_buffer);
     buffers.push_back({gpu::kLampsBinding, gpu::make_table(*device, tables.lamps)});
-    buffers.push_back({gpu::kLightsBinding, lights_buffer});
-    const WGPUBindGroup group = gpu::bind(*device, pipeline, buffers);
-    if (gpu::failed || !group) return 1;
+    buffers.push_back({gpu::kLightsBinding, lights_buffer, gpu::Use::Write});
+    const auto compile_start = std::chrono::steady_clock::now();
+    const gpu::Shader program = gpu::make_shader(*device, shader, buffers);
+    if (!program) return 1;
 
     const auto groups_x = static_cast<std::uint32_t>((width + 7) / 8), groups_y = static_cast<std::uint32_t>((height + 7) / 8);
     std::vector<gpu::Light> found;
     // A first run that is not counted: the shader is only made ready when first used.
-    gpu::run(*device, pipeline, group, groups_x, groups_y, lights_buffer, copy);
+    gpu::run(*device, program, groups_x, groups_y, lights_buffer, copy);
     if (!gpu::read_back(*device, copy, found)) return 1;
+    std::printf("Shader made ready in %.2f s\n", seconds_since(compile_start));
 
     Image picture(width, height);
     std::size_t same = 0, close = 0, apart = 0;
@@ -101,7 +108,7 @@ int run(int argc, char* argv[]) {
         view.sample = static_cast<std::uint32_t>(s);
         const auto gpu_start = std::chrono::steady_clock::now();
         wgpuQueueWriteBuffer(device->queue, view_buffer, 0, &view, sizeof view);
-        gpu::run(*device, pipeline, group, groups_x, groups_y, lights_buffer, copy);
+        gpu::run(*device, program, groups_x, groups_y, lights_buffer, copy);
         if (!gpu::read_back(*device, copy, found)) return 1;
         gpu_seconds += seconds_since(gpu_start);
 
