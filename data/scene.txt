@@ -156,16 +156,16 @@ range = 400             # maximum distance traced through the fog (meters)
 #               (sharpness of each sparkle), flake_color
 # =====================================================================
 
-[material paint]        # clear-coated metallic red body
+[material paint]        # clear-coated gloss black body: the dark base lets the reflections show
 type = paint
-color = 0.46 0.008 0.010
-shine = 0.06
+color = 0.008 0.008 0.009
+shine = 0.08            # a little more clear coat than on a light color
 fresnel = 1.0
-flakes = 0.22           # flakes under the clear coat
+flakes = 0.10           # fine silver flakes under the clear coat
 flake_size = 0.0007
 flake_spread = 0.30
 flake_power = 50
-flake_color = 0.95 0.22 0.14
+flake_color = 0.85 0.88 0.95
 let drops = smoothstep(0.22, 0.40, noise(x * 120, y * 120, z * 120))      # beaded raindrops
 bump = 0.00003 * noise(x * 160, y * 160, z * 160) + 0.0012 * drops   # clear-coat "orange peel" + drops
 
@@ -1014,6 +1014,132 @@ motion = travel
 [region marker_band]            # reflective band below the top
 when = y > 0.70 and y < 0.86
 material = reflector
+
+# =====================================================================
+#  Lit surroundings: at night a dark, glossy body only shows what it
+#  reflects. A depot with lit windows stands on the camera side (out of
+#  the picture: it is seen in the flanks of the car), a lit billboard on
+#  the other side, and a car follows far behind.
+# =====================================================================
+
+[material concrete]     # depot walls, billboard frame
+type = diffuse
+color = 0.10 0.10 0.105
+texture = 0.8 + 0.2 * fbm(x * 0.7, y * 0.7, z * 0.7)
+
+[material window_warm]  # lit windows: warm bulbs
+type = light
+color = 3.4 2.6 1.4
+
+[material window_cool]  # lit windows: neon tubes
+type = light
+color = 1.9 2.5 3.0
+
+[material sign_red]     # red sign above the loading bays
+type = light
+color = 5.0 0.45 0.25
+
+[material billboard_white]
+type = light
+color = 1.3 1.55 1.9
+
+[material billboard_orange]
+type = light
+color = 2.8 1.1 0.2
+
+[material follower_lamp]    # headlights of the following car
+type = light
+color = 40 38 33
+
+[box depot]                     # long depot along the track, camera side
+min = -95 0 16
+max = 12 7 30
+material = concrete
+regions = depot_sign depot_windows_warm depot_windows_cool
+motion = travel
+
+[region depot_sign]             # red strip above the loading bays
+when = z < 16.02 and y > 6.2 and y < 6.7 and x > -44 and x < -20
+material = sign_red
+
+# Two rows of windows, one every 3.2 m; some are lit (warm or cool), others dark.
+[region depot_windows_warm]
+let lit = rand(floor(x / 3.2) + 31 * floor((y - 1.1) / 2.7), 7)
+when = z < 16.02 and y > 1.1 and y < 6.0 and mod(y - 1.1, 2.7) < 1.5 and mod(x, 3.2) > 0.45 and mod(x, 3.2) < 2.75 and lit < 0.5
+material = window_warm
+
+[region depot_windows_cool]
+let lit = rand(floor(x / 3.2) + 31 * floor((y - 1.1) / 2.7), 7)
+when = z < 16.02 and y > 1.1 and y < 6.0 and mod(y - 1.1, 2.7) < 1.5 and mod(x, 3.2) > 0.45 and mod(x, 3.2) < 2.75 and lit >= 0.5 and lit < 0.68
+material = window_cool
+
+[light depot_glow]              # light of the windows spilling on the shoulder
+repeat = k 4
+position = -80+26*k 3.5 14.5
+color = 1.0 0.82 0.55
+intensity = 14
+radius = 1.2
+motion = travel
+
+[box billboard]                 # lit billboard beyond the guardrail, facing the camera
+min = -30.2 3.0 -22.2
+max = -30.0 6.6 -13.8
+material = concrete
+regions = billboard_disc billboard_text billboard_panel
+motion = travel
+
+[region billboard_disc]         # an orange disc on the left...
+when = x > -30.01 and sq(y - 4.8) + sq(z + 19.6) < sq(1.15)
+material = billboard_orange
+
+[region billboard_text]         # ...and dark lines of "text" on the right
+when = x > -30.01 and z > -17.9 and z < -14.6 and y > 3.7 and y < 5.9 and mod(y * 2.6, 1) < 0.38
+material = dark
+
+[region billboard_panel]        # white background, inside a dark frame
+when = x > -30.01 and y > 3.15 and y < 6.45 and z > -22.05 and z < -13.95
+material = billboard_white
+
+[cylinder billboard_leg]
+from = -30.1 0 -20.5
+to = -30.1 3.0 -20.5
+radius = 0.12
+segments = 12
+material = concrete
+motion = travel
+0 0 0
+0 0 5
+
+[light billboard_glow]          # light of the billboard on the grass in front of it
+position = -28.5 4.8 -18
+color = 0.8 0.9 1.0
+intensity = 14
+radius = 1.5
+motion = travel
+
+# A car following far behind, at the same speed (so it has no motion blur).
+[box follower_body]
+min = -142 0.22 -0.9
+max = -138 1.25 0.9
+material = dark
+
+[ellipsoid follower_lamp]
+center = -137.98 0.66 0.62
+radii = 0.03 0.07 0.12
+material = follower_lamp
+mirror = yes
+
+[light follower_beam]
+position = -137.9 0.66 0.62
+direction = 1 -0.04 0
+color = 1.0 0.95 0.85
+intensity = 150
+radius = 0.05
+cone = 30
+cone_softness = 10
+cut_above = -0.5
+cut_softness = 0.6
+mirror = yes
 
 # =====================================================================
 #  Body: parametric surface
