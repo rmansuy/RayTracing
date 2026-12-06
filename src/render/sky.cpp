@@ -11,7 +11,7 @@
 #include "core/math.h"
 #include "scene/expr.h"
 
-Sky::Sky(const Section& s, std::shared_ptr<const expr::Library> lib) : lib_(std::move(lib)) {
+Sky::Sky(const Section& s, std::shared_ptr<const expr::Library> lib) {
     if (s.has("image")) {
         // The path is relative to the folder of the scene file.
         const auto path = std::filesystem::path(s.file).parent_path() / s.text("image");
@@ -22,10 +22,9 @@ Sky::Sky(const Section& s, std::shared_ptr<const expr::Library> lib) : lib_(std:
         report_brightest(path.filename().string());
         return;
     }
-    block_ = lib_->make_block({"x", "y", "z"}, s.lets());
-    red_ = lib_->compile(s.text("red"), block_.names, s.where_of("red"));
-    green_ = lib_->compile(s.text("green"), block_.names, s.where_of("green"));
-    blue_ = lib_->compile(s.text("blue"), block_.names, s.where_of("blue"));
+    auto channel = [&](const char* key) { return expr::Let{"", s.text(key), s.where_of(key)}; };
+    color_ = lib->procedure({"x", "y", "z"}, s.lets(), {channel("red"), channel("green"), channel("blue")});
+    tables_ = lib->tables();
 }
 
 Color Sky::at(const Vec3& direction) const {
@@ -34,9 +33,9 @@ Color Sky::at(const Vec3& direction) const {
     slots[0] = direction.x;
     slots[1] = direction.y;
     slots[2] = direction.z;
-    lib_->run_block(block_, slots);
-    return {std::max(0.0, lib_->run(red_, slots)), std::max(0.0, lib_->run(green_, slots)),
-            std::max(0.0, lib_->run(blue_, slots))};
+    expr::run(color_.program, *tables_, slots);
+    const double* rgb = slots + color_.results;
+    return {std::max(0.0, rgb[0]), std::max(0.0, rgb[1]), std::max(0.0, rgb[2])};
 }
 
 Color Sky::from_image(const Vec3& d) const {

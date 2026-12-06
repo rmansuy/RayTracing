@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -37,7 +36,7 @@ void Mesh::finalize() {
     }
 }
 
-std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const {
+std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max, const Materials& materials) const {
     if (nodes_.empty()) return std::nullopt;
 
     const Vec3 inv_dir{1.0 / r.direction.x, 1.0 / r.direction.y, 1.0 / r.direction.z};
@@ -65,7 +64,7 @@ std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max, con
                 if (!intersect_triangle(tri, r, t_min, t_max, t, u, v)) continue;
                 int material = tri.material;
                 if (tri.shader >= 0) {
-                    material = shaders_[tri.shader](r.at(t));
+                    material = material_at(shaders_[tri.shader], r.at(t), materials);
                     if (material < 0) continue;  // hole: the ray goes through
                 }
                 t_max = t;  // keep only closer hits from now on
@@ -114,11 +113,11 @@ std::optional<Hit> Mesh::intersect(const Ray& r, double t_min, double t_max, con
     if (dot(r.direction, n) >= 0) n = facing;
     const Material& m = materials[best_material];
     const Point3 p = r.at(t_max);
-    if (m.bump) n = m.bumped_normal(p, n, unit_vector(r.direction));
+    if (m.bump) n = m.bumped_normal(p, n, unit_vector(r.direction), *materials.tables);
     return Hit{t_max, p, n, front, best_material, p};
 }
 
-Color Mesh::transmittance(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const {
+Color Mesh::transmittance(const Ray& r, double t_min, double t_max, const Materials& materials) const {
     Color through{1, 1, 1};
     if (nodes_.empty()) return through;
 
@@ -141,7 +140,7 @@ Color Mesh::transmittance(const Ray& r, double t_min, double t_max, const std::v
             if (!intersect_triangle(tri, r, t_min, t_max, t, u, v)) continue;
             int material = tri.material;
             if (tri.shader >= 0) {
-                material = shaders_[tri.shader](r.at(t));
+                material = material_at(shaders_[tri.shader], r.at(t), materials);
                 if (material < 0) continue;
             }
             const Material& m = materials[material];

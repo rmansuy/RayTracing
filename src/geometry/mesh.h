@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -69,10 +68,12 @@ public:
     // A shader picks the material from the exact hit position, so regions (windows, lights,
     // panel lines...) get pixel-accurate outlines independent of the triangle size.
     // Returning -1 makes the surface a hole at that point (wheel arches, openings).
-    using Shader = std::function<int(const Point3&)>;
-
-    int add_shader(Shader s) {
-        shaders_.push_back(std::move(s));
+    // `at`: where the copy of the object was put (the regions see the point as it was
+    // before the copy was moved, turned or mirrored); `regions`: their numbers, the first
+    // one that holds wins; `fallback`: material where none does.
+    int add_shader(const Transform& at, const std::vector<int>& regions, int fallback) {
+        shaders_.push_back({at, static_cast<int>(shader_regions_.size()), static_cast<int>(regions.size()), fallback});
+        shader_regions_.insert(shader_regions_.end(), regions.begin(), regions.end());
         return static_cast<int>(shaders_.size()) - 1;
     }
 
@@ -88,11 +89,11 @@ public:
     void finalize();
 
     // Closest hit of the ray between t_min and t_max.
-    std::optional<Hit> intersect(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const;
+    std::optional<Hit> intersect(const Ray& r, double t_min, double t_max, const Materials& materials) const;
 
     // Share of the light (per color) that gets through along the ray between t_min and
     // t_max: black if something opaque is in the way, tinted by the glass that is crossed.
-    Color transmittance(const Ray& r, double t_min, double t_max, const std::vector<Material>& materials) const;
+    Color transmittance(const Ray& r, double t_min, double t_max, const Materials& materials) const;
 
 private:
     static constexpr int kStackSize = 96;
@@ -103,6 +104,23 @@ private:
         int shader;
         bool smooth;
     };
+
+    struct Shader {
+        Transform at;
+        int first, count;  // its regions, in shader_regions_
+        int fallback;
+    };
+
+    // Material at the point p of a surface with regions, or -1 for a hole.
+    int material_at(const Shader& shader, const Point3& p, const Materials& materials) const {
+        const Point3 q = shader.at.to_local(p);
+        double slots[expr::kMaxSlots];
+        for (int i = shader.first; i < shader.first + shader.count; ++i) {
+            const Region& region = materials.regions[shader_regions_[i]];
+            if (*Material::evaluate(region.when, q, *materials.tables, slots) != 0) return region.material;
+        }
+        return shader.fallback;
+    }
 
     struct Node {
         AABB box;
@@ -143,6 +161,7 @@ private:
     std::vector<Vec3> normals_;
     std::vector<Tri> tris_;
     std::vector<Shader> shaders_;
+    std::vector<int> shader_regions_;
     std::vector<Node> nodes_;
     std::vector<int> order_;
     int deepest_ = 0;

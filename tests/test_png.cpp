@@ -199,12 +199,12 @@ TEST_CASE("Scene: [image] sections are called in formulas and laid on materials"
 
     // On a material the color of the picture multiplies the color of the material.
     const Material wall = load_material(config.get("material", "wall"), lib);
-    const Color seen = wall.color_at({2 * 5.5 / 13, 7, 2 * 0.5 / 9});
+    const Color seen = wall.color_at({2 * 5.5 / 13, 7, 2 * 0.5 / 9}, *lib->tables());
     CHECK_THAT(seen.x, WithinAbs(0.5 * c.x, 1e-9));
     CHECK_THAT(seen.y, WithinAbs(1 * c.y, 1e-9));
     CHECK_THAT(seen.z, WithinAbs(2 * c.z, 1e-9));
     const Material plain_wall = load_material(config.get("material", "plain_wall"), lib);
-    CHECK_THAT(plain_wall.color_at({5.5 / 13, 0, 0.5 / 9}).y, WithinAbs(35 / 255.0, 1e-6));
+    CHECK_THAT(plain_wall.color_at({5.5 / 13, 0, 0.5 / 9}, *lib->tables()).y, WithinAbs(35 / 255.0, 1e-6));
 
     auto loading = [](const std::string& text) { return [text] { load_text(text, "tests/data"); }; };
     CHECK_THROWS_WITH(loading("[image]\nfile = grey8.png\n")(), ContainsSubstring("an image needs a name"));

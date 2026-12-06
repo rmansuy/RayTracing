@@ -45,7 +45,8 @@ std::optional<double> hit_triangle(const Ray& r, const Point3& a, const Point3& 
 
 TEST_CASE("A single triangle is hit where expected", "[mesh]") {
     Mesh mesh;
-    const std::vector<Material> materials(1);
+    Materials materials;
+    materials.list.resize(1);
     const int m = 0;
     mesh.add_triangle(mesh.add_vertex({0, 0, 0}), mesh.add_vertex({1, 0, 0}), mesh.add_vertex({0, 1, 0}), m, false);
     mesh.finalize();
@@ -64,7 +65,8 @@ TEST_CASE("A single triangle is hit where expected", "[mesh]") {
 TEST_CASE("The BVH finds the same closest hit as testing every triangle", "[mesh][bvh]") {
     std::mt19937 rng(42);
     Mesh mesh;
-    const std::vector<Material> materials(1);
+    Materials materials;
+    materials.list.resize(1);
     const int m = 0;
     std::vector<std::array<Point3, 3>> triangles;
     for (int i = 0; i < 3000; ++i) {
@@ -101,7 +103,8 @@ TEST_CASE("Opaque objects block the light, glass tints it", "[mesh]") {
     Material glass;
     glass.type = Material::Type::ThinGlass;
     glass.albedo = {0.5, 0.8, 1.0};
-    const std::vector<Material> materials{Material{}, glass};
+    Materials materials;
+    materials.list = {Material{}, glass};
     const int opaque = 0, tinted = 1;
     add_box(mesh, {-1, -1, 4}, {1, 1, 4.1}, {}, tinted);
     add_box(mesh, {-1, -1, 10}, {1, 1, 10.1}, {}, opaque);
@@ -117,7 +120,8 @@ TEST_CASE("Opaque objects block the light, glass tints it", "[mesh]") {
 
 TEST_CASE("Basic shapes are closed and their normals point outwards", "[shapes]") {
     Mesh mesh;
-    const std::vector<Material> materials(1);
+    Materials materials;
+    materials.list.resize(1);
     const int m = 0;
     add_ellipsoid(mesh, {0, 0, 0}, {1, 2, 1}, {}, m, -1, 24, 12);
     mesh.finalize();
@@ -155,7 +159,8 @@ TEST_CASE("Placed copies: offset, rotation and mirror", "[shapes]") {
 
     // A mirrored box is still closed with outward normals (winding flipped back).
     Mesh mesh;
-    const std::vector<Material> materials(1);
+    Materials materials;
+    materials.list.resize(1);
     const int m = 0;
     add_box(mesh, {-1, -1, -1}, {1, 1, 1}, mirrored, m);
     mesh.finalize();
@@ -184,7 +189,7 @@ TEST_CASE("Motion: going to rest and back is the identity", "[motion]") {
 
 TEST_CASE("A moving object is hit where it is at the ray's time", "[motion]") {
     Scene scene;
-    scene.materials.resize(1);
+    scene.materials.list.resize(1);
     Part box;
     add_box(box.mesh, {-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}, {}, 0);
     box.mesh.finalize();

@@ -196,3 +196,90 @@ TEST_CASE("Values checked against a range", "[config]") {
                       ContainsSubstring("'mode' must be low, medium or high"));
     CHECK_THROWS_WITH(s.fail("a", "is wrong"), ContainsSubstring("[render]") && ContainsSubstring("'a' is wrong"));
 }
+
+// ---- Functions are copied into the programs that call them ----
+
+TEST_CASE("Functions calling functions give the same values once copied in", "[expr][inline]") {
+    const std::string scene = R"(
+[variables]
+k = 3
+
+[function twice]
+args = x
+let y = x * 2
+value = y
+
+[function hyp]            # its own "let" values, and two calls of another function
+args = a b
+let a2 = a * a
+let b2 = twice(b) * b / 2
+value = sqrt(a2 + b2)
+
+[function mix3]           # the same function called in its own arguments
+args = a b c
+let m = hyp(a, b)
+let n = hyp(hyp(a, b), c)
+value = m * 100 + n + k
+
+[curve ramp]
+0 0
+1 10
+)";
+    CHECK(eval("twice(twice(twice(1)))", scene) == 8);
+    CHECK(eval("twice(1) + twice(10) * twice(100)", scene) == 2 + 20 * 200);
+    CHECK(eval("hyp(3, 4)", scene) == 5);
+    CHECK(eval("hyp(hyp(3, 4), 12)", scene) == 13);
+    // The values of an inner call must not disturb those of the call around it.
+    CHECK(eval("mix3(3, 4, 12)", scene) == 5 * 100 + 13 + 3);
+    CHECK(eval("mix3(twice(1.5), twice(2), hyp(twice(2.5), 12) - 1)", scene) == 5 * 100 + 13 + 3);
+    CHECK(eval("hyp(mix3(3, 4, 12) - 513, twice(2))", scene) == 5);
+    CHECK(eval("twice(ramp(0)) + ramp(twice(0.5))", scene) == Catch::Approx(10).margin(1e-9));
+}
+
+TEST_CASE("One program computes several values sharing their let lines", "[expr][inline]") {
+    const Config config = load_text("[function half]\nargs = x\nlet h = x / 2\nvalue = h\n"
+                                    "[thing]\nlet r = sqrt(x * x + y * y)\nlet d = half(r) * 2\n");
+    const expr::Library& lib = config.library();
+    const auto lets = config.sections().back().lets();
+    const expr::Procedure p = lib.procedure({"x", "y"}, lets, {{"", "r + 1", "test"}, {"", "d * 10 + half(x)", "test"}, {"", "y", "test"}});
+    REQUIRE(p);
+    CHECK(p.results == 4);  // after x, y, r and d
+    CHECK(p.program.slots >= 7);
+    CHECK(p.program.slots <= expr::kMaxSlots);
+    double slots[expr::kMaxSlots];
+    slots[0] = 3;
+    slots[1] = 4;
+    expr::run(p.program, *lib.tables(), slots);
+    CHECK(slots[2] == 5);
+    CHECK(slots[p.results] == 6);
+    CHECK(slots[p.results + 1] == 51.5);
+    CHECK(slots[p.results + 2] == 4);
+    CHECK_FALSE(expr::Procedure{});
+
+    // A program is a plain list: it never grows a stack deeper than announced.
+    CHECK(p.program.stack >= 2);
+    CHECK(p.program.stack <= expr::kMaxStack);
+    CHECK_THROWS_WITH(lib.procedure({"x"}, {{"x", "1", "here"}}, {}), ContainsSubstring("'x' is already defined"));
+}
+
+TEST_CASE("Programs that would need too much room are refused", "[expr][inline][errors]") {
+    // Each function keeps 3 values and calls the next one: 100 of them need 300 slots.
+    std::string chain = "[function f0]\nargs = x\nlet a = x + 1\nlet b = a + 1\nvalue = b\n";
+    for (int i = 1; i < 100; ++i) {
+        const std::string n = std::to_string(i), before = std::to_string(i - 1);
+        chain += "[function f" + n + "]\nargs = x\nlet a = x + 1\nlet b = f" + before + "(a)\nvalue = b\n";
+    }
+    CHECK(eval("f50(0)", chain) == 2 + 50);
+    CHECK_THROWS_WITH(eval("f99(0)", chain), ContainsSubstring("too many values (max 256)"));
+
+    // Values waiting on the stack while calls nest inside one another.
+    std::string deep = "1";
+    for (int i = 0; i < 70; ++i) deep = "1 + (" + deep + ")";
+    CHECK_THROWS_WITH(eval(deep), ContainsSubstring("expression too complex"));
+    const std::string adder = "[function add]\nargs = a b\nvalue = a + b\n";
+    std::string nested = "1";
+    for (int i = 0; i < 40; ++i) nested = "add(1, " + nested + ")";
+    CHECK(eval(nested, adder) == 41);
+    for (int i = 0; i < 40; ++i) nested = "add(1, " + nested + ")";
+    CHECK_THROWS_WITH(eval(nested, adder), ContainsSubstring("expression too complex"));
+}

@@ -27,9 +27,8 @@ private:
     // Tells where the brightest point of the photo (normally the sun) ends up.
     void report_brightest(const std::string& name) const;
 
-    std::shared_ptr<const expr::Library> lib_;
-    expr::Library::Block block_;  // x, y, z (direction), then the "let" values of the section
-    expr::Program red_, green_, blue_;
+    std::shared_ptr<const expr::Tables> tables_;
+    expr::Procedure color_;  // of x, y, z (direction): gives red, green, blue
     HdrImage image_;
     double rotation_ = 0, strength_ = 1, limit_ = 1e30;
 };

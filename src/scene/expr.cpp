@@ -24,6 +24,7 @@ void Library::define_variable(const std::string& name, std::string text, std::st
 void Library::define_curve(const std::string& name, std::vector<std::vector<std::string>> rows, std::string where) {
     check_new_name(name, where);
     curve_index_[name] = static_cast<int>(curves_.size());
+    tables_->curves.emplace_back();
     CurveDef c;
     c.name = name;
     c.rows = std::move(rows);
@@ -31,15 +32,15 @@ void Library::define_curve(const std::string& name, std::vector<std::vector<std:
     curves_.push_back(std::move(c));
 }
 
-void Library::define_image(const std::string& name, std::shared_ptr<const PngImage> image, const std::string& where) {
+void Library::define_image(const std::string& name, Picture image, const std::string& where) {
     check_new_name(name, where);
-    image_index_[name] = static_cast<int>(images_.size());
-    images_.push_back(std::move(image));
+    image_index_[name] = static_cast<int>(tables_->images.size());
+    tables_->images.push_back(std::move(image));
 }
 
-std::shared_ptr<const PngImage> Library::image(const std::string& name) const {
+int Library::image(const std::string& name) const {
     const auto it = image_index_.find(name);
-    return it == image_index_.end() ? nullptr : images_[it->second];
+    return it == image_index_.end() ? -1 : it->second;
 }
 
 void Library::define_function(const std::string& name, std::vector<std::string> params, std::vector<Let> lets, std::string value, std::string where) {
@@ -59,24 +60,42 @@ void Library::set_loop_variable(const std::string& name, double value, const std
     loop_variables_[name] = value;
 }
 
-Library::Block Library::make_block(const std::vector<std::string>& params, const std::vector<Let>& lets) const {
-    Block b;
-    b.names = params;
-    b.params = params.size();
-    for (const Let& let : lets) {
-        for (const auto& n : b.names)
-            if (n == let.name) throw ConfigError(let.where + ": '" + let.name + "' is already defined");
-        b.lets.push_back(compile(let.text, b.names, let.where));
-        b.names.push_back(let.name);
-    }
-    if (b.names.size() > static_cast<std::size_t>(kMaxSlots))
+Program Library::compile_block(const std::vector<std::string>& params, const std::vector<Let>& lets,
+                               const std::vector<Let>& outputs, bool keep_last) const {
+    const std::size_t total = params.size() + lets.size() + outputs.size();
+    if (total > static_cast<std::size_t>(kMaxSlots))
         throw ConfigError((lets.empty() ? std::string("block") : lets.back().where) + ": too many values (max " +
                           std::to_string(kMaxSlots) + ")");
-    return b;
+    std::vector<std::string> names = params;
+    Program all;
+    all.slots = static_cast<int>(total);
+    int slot = static_cast<int>(params.size());
+    auto add = [&](const Let& item, bool store) {
+        const Program one = compile(item.text, names, item.where, static_cast<int>(total));
+        all.code.insert(all.code.end(), one.code.begin(), one.code.end());
+        all.slots = std::max(all.slots, one.slots);
+        all.stack = std::max(all.stack, one.stack);
+        if (store) all.code.push_back({Op::Store, slot, 0});
+        ++slot;
+    };
+    for (const Let& let : lets) {
+        for (const auto& n : names)
+            if (n == let.name) throw ConfigError(let.where + ": '" + let.name + "' is already defined");
+        add(let, true);
+        names.push_back(let.name);
+    }
+    for (std::size_t i = 0; i < outputs.size(); ++i) add(outputs[i], !(keep_last && i + 1 == outputs.size()));
+    return all;
+}
+
+Procedure Library::procedure(const std::vector<std::string>& params, const std::vector<Let>& lets,
+                             const std::vector<Let>& outputs) const {
+    return {compile_block(params, lets, outputs, false), static_cast<int>(params.size() + lets.size())};
 }
 
 double Library::constant(const std::string& text, const std::string& where) const {
-    return run(compile(text, {}, where), nullptr);
+    double slots[kMaxSlots];
+    return run(compile(text, {}, where), *tables_, slots);
 }
 
 void Library::check_new_name(const std::string& name, const std::string& where) const {
@@ -114,17 +133,19 @@ int Library::curve(const std::string& name) const {
     if (c.state == 1) throw ConfigError(c.where + ": curve '" + name + "' depends on itself");
     if (c.state == 0) {
         c.state = 1;
+        Curve curve;
         without_loop_variables([&] {
             for (const auto& row : c.rows) {
                 if (row.size() != 2)
                     throw ConfigError(c.where + ": each point of a curve must be 'position value'");
                 const double x = constant(row[0], c.where), y = constant(row[1], c.where);
-                if (!c.curve.empty() && x <= c.curve.back().first)
+                if (!curve.empty() && x <= curve.back().first)
                     throw ConfigError(c.where + ": curve points must be sorted by increasing position");
-                c.curve.emplace_back(x, y);
+                curve.emplace_back(x, y);
             }
         });
-        if (c.curve.size() < 2) throw ConfigError(c.where + ": a curve needs at least 2 points");
+        if (curve.size() < 2) throw ConfigError(c.where + ": a curve needs at least 2 points");
+        tables_->curves[it->second] = std::move(curve);
         c.state = 2;
     }
     return it->second;
@@ -138,8 +159,7 @@ int Library::function(const std::string& name) const {
     if (f.state == 0) {
         f.state = 1;
         without_loop_variables([&] {
-            f.block = make_block(f.params, f.lets);
-            f.value = compile(f.value_text, f.block.names, f.where);
+            f.body = compile_block(f.params, f.lets, {Let{"", f.value_text, f.where}}, true);
         });
         f.state = 2;
     }
@@ -150,8 +170,10 @@ int Library::function(const std::string& name) const {
 class Parser {
 public:
     Parser(const Library& lib, const std::string& text, const std::vector<std::string>& scope,
-           const std::string& where)
-        : lib_(lib), text_(text), scope_(scope), where_(where) {}
+           const std::string& where, int scratch)
+        : lib_(lib), text_(text), scope_(scope), where_(where), scratch_(scratch) {
+        program_.slots = scratch;
+    }
 
     Program parse() {
         next();
@@ -226,6 +248,7 @@ private:
         program_.code.push_back({op, a, k});
         depth_ += stack_change;
         if (depth_ > kMaxStack) fail("expression too complex");
+        program_.stack = std::max(program_.stack, depth_);
     }
 
     void binary(Op op) { emit(op, 0, 0, -1); }
@@ -339,7 +362,7 @@ private:
         }
         if (const int f = lib_.function(name); f >= 0) {
             check_args(static_cast<int>(lib_.functions_[f].params.size()));
-            emit(Op::Call, f, 0, 1 - args);
+            inline_call(lib_.functions_[f].body, args);
             return;
         }
         if (const int c = lib_.curve(name); c >= 0) {
@@ -355,6 +378,24 @@ private:
         fail("unknown function '" + name + "'");
     }
 
+    // Copies the body of a function here. Its arguments are on the stack; they go to
+    // its first slots, placed after everything this program keeps (`scratch_`). Nothing
+    // of this program is kept there, so the functions called one after the other, or
+    // one inside the arguments of another, can all use the same slots.
+    void inline_call(const Program& body, int args) {
+        for (int i = args - 1; i >= 0; --i) emit(Op::Store, scratch_ + i, 0, -1);
+        if (depth_ + body.stack > kMaxStack) fail("expression too complex");
+        if (scratch_ + body.slots > kMaxSlots)
+            fail("too many values (max " + std::to_string(kMaxSlots) + ")");
+        program_.stack = std::max(program_.stack, depth_ + body.stack);
+        program_.slots = std::max(program_.slots, scratch_ + body.slots);
+        for (Instr in : body.code) {
+            if (in.op == Op::Load || in.op == Op::Store) in.a += scratch_;
+            program_.code.push_back(in);
+        }
+        depth_ += 1;  // its value
+    }
+
     const Library& lib_;
     const std::string& text_;
     const std::vector<std::string>& scope_;
@@ -365,11 +406,12 @@ private:
     double number_ = 0;
     Program program_;
     int depth_ = 0;
+    int scratch_;
 };
 
-Program Library::compile(const std::string& text, const std::vector<std::string>& scope,
-                                const std::string& where) const {
-    return Parser(*this, text, scope, where).parse();
+Program Library::compile(const std::string& text, const std::vector<std::string>& scope, const std::string& where,
+                         int scratch) const {
+    return Parser(*this, text, scope, where, scratch < 0 ? static_cast<int>(scope.size()) : scratch).parse();
 }
 
 }  // namespace expr

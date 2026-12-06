@@ -143,7 +143,7 @@ Scatter shade_diffuse(const Surface& s) {
     const Path& path = s.path;
     Rng& rng = s.rng;
 
-    const Color albedo = m.color_at(hit.local);
+    const Color albedo = m.color_at(hit.local, *world.objects.materials.tables);
     const Vec3& n = hit.normal;
     const Point3& origin = s.above;
     Color light{0, 0, 0}, highlight{0, 0, 0};
@@ -194,7 +194,7 @@ Scatter shade_paint(const Surface& s) {
 // Mirror tinted by the color, optionally blurred.
 Scatter shade_metal(const Surface& s) {
     const Material& m = s.material;
-    const Color tint = m.color_at(s.hit.local);
+    const Color tint = m.color_at(s.hit.local, *s.world.objects.materials.tables);
     Scatter out;
     out.add(s.mirror(m.roughness, brightest(tint)));
     if (s.sharp && m.roughness > 0) out.light = direct_gloss(s, m.roughness);

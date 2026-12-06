@@ -41,3 +41,30 @@ struct Motion {
         return angle == 0 ? q : center + turned(q - center, axis, -angle * time);
     }
 };
+
+// Where a copy of an object goes: mirrored (z -> -z) if asked, then turned around the
+// vertical axis, then moved.
+struct Transform {
+    Vec3 offset{0, 0, 0};
+    double yaw = 0;  // radians; positive turns the front (+X) of the object towards -Z
+    bool mirrored = false;
+    double cos_yaw = 1, sin_yaw = 0;
+
+    static Transform make(const Vec3& offset, double yaw, bool mirrored) {
+        return {offset, yaw, mirrored, std::cos(yaw), std::sin(yaw)};
+    }
+
+    Vec3 direction_to_world(const Vec3& v) const {
+        const double z = mirrored ? -v.z : v.z;
+        return {cos_yaw * v.x + sin_yaw * z, v.y, -sin_yaw * v.x + cos_yaw * z};
+    }
+    Point3 to_world(const Point3& p) const { return offset + direction_to_world(p); }
+    Point3 to_local(const Point3& p) const {
+        const Vec3 d = p - offset;
+        const double z = sin_yaw * d.x + cos_yaw * d.z;
+        return {cos_yaw * d.x - sin_yaw * d.z, d.y, mirrored ? -z : z};
+    }
+
+    // The same placement seen in a mirror standing on the plane z = 0.
+    Transform mirror_image() const { return make({offset.x, offset.y, -offset.z}, -yaw, !mirrored); }
+};

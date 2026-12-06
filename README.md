@@ -131,7 +131,7 @@ make test
 
 | File                       | What is tested                                                                 |
 |----------------------------|--------------------------------------------------------------------------------|
-| `tests/test_expr.cpp`      | formula language (precedence, built-ins, functions, curves, errors) and scene file reader |
+| `tests/test_expr.cpp`      | formula language (precedence, built-ins, functions, curves, functions copied into their callers, errors) and scene file reader |
 | `tests/test_geometry.cpp`  | ray-triangle hits, BVH against a brute-force search, shapes, placed copies, moving objects |
 | `tests/test_scene.cpp`     | every kind of object from a scene file, regions and holes, copies, mirror images, repetitions, motions, materials, scene errors |
 | `tests/test_lights.cpp`    | lamps (spotlights, cut-off, repeated, moving), fog settings, `.hdr` files, sky from a photo |
@@ -157,9 +157,9 @@ Each module is a header (`.h`, the interface) and, when it has real work to do, 
 
 | Folder / file    | Role                                                                                   |
 |------------------|----------------------------------------------------------------------------------------|
-| `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling, pixel grids (`pixel_grid.h`: `Image` and per-pixel data) |
+| `src/core/`      | vectors and rays (`vec3.h`, `ray.h`), colours, constants, random sampling, pixel grids (`pixel_grid.h`: `Image` and per-pixel data), the small machine that runs the compiled formulas (`formula.h`) and the pictures it reads (`picture`) |
 | `src/geometry/`  | materials, triangle mesh and BVH (`mesh`), basic shapes (`mesh_builders`), hits and motion (`shapes.h`), the scene as plain tables of materials and moving parts (`objects`) |
-| `src/scene/`     | scene file reader (`config`), formula language (`expr`), HDR images, scene builder (`scene_loader`) |
+| `src/scene/`     | scene file reader (`config`), compiler of the formula language (`expr`: each formula becomes a plain list of instructions, the functions of the file copied in where they are called), HDR and PNG images, scene builder (`scene_loader`) |
 | `src/render/`    | sky, lamps, fog, world (scene, sun and trace settings), camera, the path tracer itself (`integrator`), one shading function per kind of material (`materials`) and the multithreaded loop (`renderer`) |
 | `src/image/`     | blur, bloom, HDR look, denoiser, lens defects, tone curve, `develop` (the whole chain from light to picture), PPM output |
 | `src/main.cpp`   | command line: loads the scene, renders, develops and writes the image                  |

@@ -51,31 +51,20 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
     }
 
     // Formulas of x, y, z (position), with the "let" values of the section.
-    if (s.has("texture") || s.has("bump") || s.has("photo")) {
-        const auto block = lib->make_block({"x", "y", "z"}, s.lets());
-        auto formula = [&](const std::string& key) {
-            const auto program = lib->compile(s.text(key), block.names, s.where_of(key));
-            return [lib, block, program](const Point3& p) {
-                double slots[expr::kMaxSlots];
-                slots[0] = p.x;
-                slots[1] = p.y;
-                slots[2] = p.z;
-                lib->run_block(block, slots);
-                return lib->run(program, slots);
-            };
-        };
-        if (s.has("texture")) m.texture = formula("texture");
-        if (s.has("bump")) {
-            m.bump = formula("bump");
-            m.bump_step = s.positive("bump_step", 0.0002);
-        }
-        if (s.has("photo")) {
-            const auto image = lib->image(s.text("photo"));
-            if (!image) throw ConfigError(s.where_of("photo") + " unknown image '" + s.text("photo") + "'");
-            m.photo = [image, u = formula("photo_u"), v = formula("photo_v")](const Point3& p) {
-                return image->at(u(p), v(p));
-            };
-        }
+    auto formula = [&](std::initializer_list<const char*> keys) {
+        std::vector<expr::Let> outputs;
+        for (const char* key : keys) outputs.push_back({"", s.text(key), s.where_of(key)});
+        return lib->procedure({"x", "y", "z"}, s.lets(), outputs);
+    };
+    if (s.has("texture")) m.texture = formula({"texture"});
+    if (s.has("bump")) {
+        m.bump = formula({"bump"});
+        m.bump_step = s.positive("bump_step", 0.0002);
+    }
+    if (s.has("photo")) {
+        m.photo = lib->image(s.text("photo"));
+        if (m.photo < 0) throw ConfigError(s.where_of("photo") + " unknown image '" + s.text("photo") + "'");
+        m.photo_at = formula({"photo_u", "photo_v"});
     }
     return m;
 }
@@ -123,7 +112,9 @@ public:
             out.shapes.parts.push_back({std::move(*part.mesh), part.motion, part.moving, part.shadow});
         }
         parts_.clear();
-        out.shapes.materials = std::move(material_list_);
+        out.shapes.materials.list = std::move(material_list_);
+        out.shapes.materials.regions = std::move(region_list_);
+        out.shapes.materials.tables = lib_->tables();
         return out;
     }
 
@@ -184,13 +175,6 @@ private:
         return new_part(key, motion, shadow);
     }
 
-    struct Region {
-        expr::Library::Block block;  // parameters x, y, z, then the region's "let" values
-        expr::Program when;
-        int material;  // -1 = hole
-    };
-    using Regions = std::vector<Region>;
-
     int material(const Section& s, const std::string& key) const {
         const std::string name = s.text(key);
         const auto it = materials_.find(name);
@@ -228,7 +212,8 @@ private:
         return out;
     }
 
-    const Region& region(const Section& owner, const std::string& name) {
+    // Number of the region of that name, compiled on first use.
+    int region(const Section& owner, const std::string& name) {
         if (const auto it = regions_.find(name); it != regions_.end()) return it->second;
         const Section* s = nullptr;
         for (const Section* r : config_.all("region"))
@@ -236,35 +221,22 @@ private:
         if (!s) throw ConfigError(owner.where_of("regions") + " unknown region '" + name + "'");
 
         // A region is shared by several objects: it does not see the "repeat" variables.
-        Region r = lib_->without_loop_variables([&] {
-            Region made;
-            made.block = lib_->make_block({"x", "y", "z"}, s->lets());
-            made.when = lib_->compile(s->text("when"), made.block.names, s->where_of("when"));
-            return made;
+        Region r;
+        r.when = lib_->without_loop_variables([&] {
+            return lib_->procedure({"x", "y", "z"}, s->lets(), {expr::Let{"", s->text("when"), s->where_of("when")}});
         });
         r.material = s->text("material") == "hole" ? -1 : material(*s, "material");
-        return regions_.emplace(name, std::move(r)).first->second;
+        region_list_.push_back(std::move(r));
+        return regions_.emplace(name, static_cast<int>(region_list_.size()) - 1).first->second;
     }
 
     // Shader applying the object's regions, in order; the first one that matches wins.
     // The regions see the point as it was before the copy was moved, turned or mirrored.
     int shader(Mesh& mesh, const Section& s, const Transform& at) {
         if (!s.has("regions")) return -1;
-        auto list = std::make_shared<Regions>();
-        for (const auto& name : s.words("regions")) list->push_back(region(s, name));
-        const int fallback = material(s, "material");
-        return mesh.add_shader([lib = lib_, list, fallback, at](const Point3& p) {
-            const Point3 q = at.to_local(p);
-            double slots[expr::kMaxSlots];
-            for (const Region& r : *list) {
-                slots[0] = q.x;
-                slots[1] = q.y;
-                slots[2] = q.z;
-                lib->run_block(r.block, slots);
-                if (lib->run(r.when, slots) != 0) return r.material;
-            }
-            return fallback;
-        });
+        std::vector<int> list;
+        for (const auto& name : s.words("regions")) list.push_back(region(s, name));
+        return mesh.add_shader(at, list, material(s, "material"));
     }
 
     void add_plane(const Section& s) {
@@ -311,10 +283,9 @@ private:
         if (nu < 2 || nv < 2) throw ConfigError(s.where() + " 'u' and 'v' need a count of at least 2");
         const bool wrap_u = s.flag("wrap_u", false), wrap_v = s.flag("wrap_v", false);
 
-        const auto block = lib_->make_block({"u", "v"}, s.lets());
-        const auto px = lib_->compile(s.text("x"), block.names, s.where_of("x"));
-        const auto py = lib_->compile(s.text("y"), block.names, s.where_of("y"));
-        const auto pz = lib_->compile(s.text("z"), block.names, s.where_of("z"));
+        auto axis = [&](const char* key) { return expr::Let{"", s.text(key), s.where_of(key)}; };
+        const auto point = lib_->procedure({"u", "v"}, s.lets(), {axis("x"), axis("y"), axis("z")});
+        const auto tables = lib_->tables();
 
         Grid points(nu, std::vector<Point3>(nv));
         double slots[expr::kMaxSlots];
@@ -323,8 +294,8 @@ private:
                 // Without wrapping, the last sample lands exactly on "to".
                 slots[0] = u[0] + (u[1] - u[0]) * i / (wrap_u ? nu : nu - 1);
                 slots[1] = v[0] + (v[1] - v[0]) * j / (wrap_v ? nv : nv - 1);
-                lib_->run_block(block, slots);
-                points[i][j] = {lib_->run(px, slots), lib_->run(py, slots), lib_->run(pz, slots)};
+                expr::run(point.program, *tables, slots);
+                points[i][j] = {slots[point.results], slots[point.results + 1], slots[point.results + 2]};
             }
         }
 
@@ -341,7 +312,8 @@ private:
     std::map<std::string, int> materials_;
     std::vector<Part> parts_;
     std::map<std::string, std::size_t> part_of_;
-    std::map<std::string, Region> regions_;
+    std::vector<Region> region_list_;
+    std::map<std::string, int> regions_;
 };
 
 }  // namespace

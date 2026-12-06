@@ -177,7 +177,7 @@ TEST_CASE("Materials of every type", "[scene][material]") {
     CHECK(bumpy.bump_step == 0.001);
     CHECK_FALSE(bumpy.lets_light_through());
     // The relief tilts the normal along x, and never away from the viewer.
-    const Vec3 n = bumpy.bumped_normal({0.01, 0, 0}, {0, 1, 0}, {0, -1, 0});
+    const Vec3 n = bumpy.bumped_normal({0.01, 0, 0}, {0, 1, 0}, {0, -1, 0}, *lib->tables());
     CHECK(std::abs(n.x) > 0.1);
     CHECK(n.y > 0);
     CHECK_THAT(n.length(), WithinAbs(1, 1e-12));

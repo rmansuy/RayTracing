@@ -22,7 +22,7 @@ struct Part {
 };
 
 struct Scene {
-    std::vector<Material> materials;
+    Materials materials;
     std::vector<Part> parts;
 };
 

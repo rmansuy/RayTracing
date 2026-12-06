@@ -9,12 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "core/vec3.h"
+#include "core/picture.h"
 
-struct PngImage {
-    int width = 0, height = 0;
-    std::vector<float> rgb;  // width * height * 3 values in 0..1, row by row from the top
-
+struct PngImage : Picture {
     // `where`: place in the scene file, for the error messages.
     // `color`: the image is a photo meant for the eye (sRGB); its values are converted to
     // amounts of light. Otherwise they are kept as they are (heights, masks...).
@@ -22,10 +19,6 @@ struct PngImage {
 
     // The same from the bytes of a file; throws std::runtime_error with the reason.
     static PngImage decode(const std::vector<unsigned char>& file, bool color);
-
-    // Color at the point (u, v) of an endlessly repeated image: one tile per unit, u to
-    // the right and v downwards, smoothed between neighbouring pixels.
-    Color at(double u, double v) const;
 };
 
 // Unpacks data compressed with zlib ("deflate"), as found in PNG files.

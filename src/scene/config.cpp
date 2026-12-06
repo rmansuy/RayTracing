@@ -204,8 +204,7 @@ void Config::build_library() {
         // The path is relative to the folder of the scene file.
         const auto path = std::filesystem::path(s->file).parent_path() / s->text("file");
         const bool photo = s->choice("values", {"color", "plain"}, "color") == "color";
-        lib->define_image(s->name, std::make_shared<PngImage>(PngImage::load(path.string(), s->where_of("file"), photo)),
-                          s->where());
+        lib->define_image(s->name, PngImage::load(path.string(), s->where_of("file"), photo), s->where());
     }
     for (const Section* s : all("function")) {
         if (s->name.empty()) throw ConfigError(s->where() + " a function needs a name: [function my_name]");

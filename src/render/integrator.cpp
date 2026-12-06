@@ -24,7 +24,7 @@ static Scatter trace_clear(const World& world, const Ray& r, const Path& path, R
 
     const Material& m = world.objects.materials[hit->material];
     if (guide && m.type != Material::Type::Light)
-        *guide = {true, m.color_at(hit->local), hit->normal, hit->point, distance};
+        *guide = {true, m.color_at(hit->local, *world.objects.materials.tables), hit->normal, hit->point, distance};
     const Vec3& n = hit->normal;
     const Surface surface{world, r, *hit, m, path, rng, dir, std::clamp(dot(-dir, n), 0.0, 1.0),
                           hit->point + world.settings.epsilon * n, hit->point - world.settings.epsilon * n, sharp};
