@@ -51,7 +51,7 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
     }
 
     // Formulas of x, y, z (position), with the "let" values of the section.
-    if (s.has("texture") || s.has("bump")) {
+    if (s.has("texture") || s.has("bump") || s.has("photo")) {
         const auto block = lib->make_block({"x", "y", "z"}, s.lets());
         auto formula = [&](const std::string& key) {
             const auto program = lib->compile(s.text(key), block.names, s.where_of(key));
@@ -68,6 +68,13 @@ Material load_material(const Section& s, const std::shared_ptr<const expr::Libra
         if (s.has("bump")) {
             m.bump = formula("bump");
             m.bump_step = s.positive("bump_step", 0.0002);
+        }
+        if (s.has("photo")) {
+            const auto image = lib->image(s.text("photo"));
+            if (!image) throw ConfigError(s.where_of("photo") + " unknown image '" + s.text("photo") + "'");
+            m.photo = [image, u = formula("photo_u"), v = formula("photo_v")](const Point3& p) {
+                return image->at(u(p), v(p));
+            };
         }
     }
     return m;

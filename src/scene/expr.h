@@ -6,7 +6,8 @@
 //   operators    + - * / ^   < <= > >= == !=   and or not   ( )
 //   names        parameters (x, y, z, u, v...), "let" values, [variables]
 //   calls        built-in functions (see kBuiltins), [function] sections,
-//                and [curve] sections (called with one argument: the position)
+//                [curve] sections (called with one argument: the position) and
+//                [image] sections (called with two: the position u, v in the picture)
 //   loop values  the variable of a "repeat = name count" line (0, 1, 2...)
 //
 // Comparisons and logic give 1 (true) or 0 (false). Expressions are compiled once
@@ -16,11 +17,14 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "scene/png_image.h"
 
 struct ConfigError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -32,7 +36,7 @@ constexpr int kMaxStack = 64;  // max depth of an expression
 constexpr int kMaxSlots = 64;  // max parameters + "let" values in one block
 
 enum class Op : unsigned char {
-    Const, Load, Add, Sub, Mul, Div, Pow, Neg, Not, Lt, Gt, Le, Ge, Eq, Ne, And, Or, Builtin, Curve, Call
+    Const, Load, Add, Sub, Mul, Div, Pow, Neg, Not, Lt, Gt, Le, Ge, Eq, Ne, And, Or, Builtin, Curve, Call, Image
 };
 
 struct Instr {
@@ -214,6 +218,12 @@ public:
 
     void define_curve(const std::string& name, std::vector<std::vector<std::string>> rows, std::string where);
 
+    // A picture, called in the expressions as name(u, v): its brightness there.
+    void define_image(const std::string& name, std::shared_ptr<const PngImage> image, const std::string& where);
+
+    // The picture of that name, or null.
+    std::shared_ptr<const PngImage> image(const std::string& name) const;
+
     void define_function(const std::string& name, std::vector<std::string> params, std::vector<Let> lets,
                          std::string value, std::string where);
 
@@ -272,6 +282,11 @@ public:
                     break;
                 }
                 case Op::Curve: st[sp - 1] = spline(curves_[in.a].curve, st[sp - 1]); break;
+                case Op::Image: {
+                    sp -= 1;
+                    st[sp - 1] = brightness(images_[in.a]->at(st[sp - 1], st[sp]));
+                    break;
+                }
                 case Op::Call: {
                     const FunctionDef& f = functions_[in.a];
                     const int n = static_cast<int>(f.block.params);
@@ -330,6 +345,10 @@ private:
     std::map<std::string, int> curve_index_;
     mutable std::vector<FunctionDef> functions_;
     std::map<std::string, int> function_index_;
+    static double brightness(const Color& c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }
+
+    std::vector<std::shared_ptr<const PngImage>> images_;
+    std::map<std::string, int> image_index_;
     mutable std::map<std::string, double> loop_variables_;
     mutable int loops_hidden_ = 0;
 };

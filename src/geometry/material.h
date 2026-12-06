@@ -35,13 +35,20 @@ struct Material {
     // Optional texture: multiplies the color, depending on the position.
     std::function<double(const Point3&)> texture;
 
+    // Optional photo: multiplies the color by the color of a picture laid on the object.
+    std::function<Color(const Point3&)> photo;
+
     // Optional relief: height (in meters) of the surface around each point. Only the
     // lighting changes (the shape itself does not move), which is enough for small
     // details: grain, ripples of a varnish, grooves.
     std::function<double(const Point3&)> bump;
     double bump_step{0.0002};     // distance used to measure the slope of the relief
 
-    Color color_at(const Point3& p) const { return texture ? texture(p) * albedo : albedo; }
+    Color color_at(const Point3& p) const {
+        Color c = texture ? texture(p) * albedo : albedo;
+        if (photo) c = c * photo(p);
+        return c;
+    }
 
     // Normal n tilted by the relief around the point p, for a ray arriving along `dir`.
     Vec3 bumped_normal(const Point3& p, const Vec3& n, const Vec3& dir) const {

@@ -35,6 +35,18 @@
 #    Where a plain number is expected (e.g. position), you can write
 #    a variable name or a formula WITHOUT spaces (e.g. 2*pi, -front_axle).
 #
+#  PICTURES (photo textures)
+#    [image name]          a PNG picture, repeated endlessly like tiles:
+#      file = wall.png       path relative to this file
+#      values = plain        only for pictures that are not photos (heights,
+#                            masks): their values are used as they are
+#    name(u, v)            in a formula: brightness (0..1) of the picture at
+#                          the point u, v (one tile per unit, v downwards)
+#    In a material, the picture's colors multiply the material's color:
+#      photo = name          the picture
+#      photo_u = x / 2       where to read it, as formulas of the position
+#      photo_v = z / 2       x, y, z (here: tiles of 2 m laid on the ground)
+#
 #  OBJECTS
 #    material = name       material of the object
 #    regions = a b c       zones that change the material or cut a hole
@@ -253,13 +265,22 @@ specular_power = 20
 bump = 0.0002 * noise(x * 300, y * 300, z * 300)   # leather grain
 bump_step = 0.0001
 
-[material asphalt]      # fine grain + large patches
+# Photo of a real road surface (CC0, from polyhaven.com: "Asphalt Track"). It is very
+# dark on its own: the color of the material brings it to the wanted brightness.
+
+[image asphalt_photo]
+file = textures/asphalt_track.png
+
+[material asphalt]      # photo of the gravel + large patches
 type = paint
-color = 0.105 0.105 0.11
+color = 6.6 7.6 8.4
+photo = asphalt_photo   # one tile covers 2 m of road
+photo_u = x / 2
+photo_v = z / 2
 shine = 0.012
 fresnel = 0.22
 roughness = 0.23
-texture = 1 + 0.25 * fbm(x * 70, 0.3, z * 70) + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
+texture = 1 + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
 bump = 0.0005 * fbm(x * 40, 0.7, z * 40)    # gravel
 bump_step = 0.0005
 

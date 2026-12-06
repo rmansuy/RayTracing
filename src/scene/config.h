@@ -127,7 +127,7 @@ public:
     void report_unused(std::ostream& out, const std::set<std::string>& known_types) const;
 
 private:
-    // Registers [variables], [curve] and [function] sections so expressions can use them.
+    // Registers [variables], [curve], [image] and [function] sections so expressions can use them.
     void build_library();
 
     static std::string trim(const std::string& s);

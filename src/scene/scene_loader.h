@@ -16,7 +16,7 @@
 
 // Section types understood by the program (others are reported as warnings).
 inline const std::set<std::string> kKnownSectionTypes{
-    "render", "camera", "sky",   "lighting", "variables", "curve", "function", "material",
+    "render", "camera", "sky",   "lighting", "variables", "curve", "image", "function", "material",
     "region", "copies", "light", "plane", "box",      "ellipsoid", "torus", "cylinder", "surface",
     "motion", "fog"};
 

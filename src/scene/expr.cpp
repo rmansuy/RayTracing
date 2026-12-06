@@ -31,6 +31,17 @@ void Library::define_curve(const std::string& name, std::vector<std::vector<std:
     curves_.push_back(std::move(c));
 }
 
+void Library::define_image(const std::string& name, std::shared_ptr<const PngImage> image, const std::string& where) {
+    check_new_name(name, where);
+    image_index_[name] = static_cast<int>(images_.size());
+    images_.push_back(std::move(image));
+}
+
+std::shared_ptr<const PngImage> Library::image(const std::string& name) const {
+    const auto it = image_index_.find(name);
+    return it == image_index_.end() ? nullptr : images_[it->second];
+}
+
 void Library::define_function(const std::string& name, std::vector<std::string> params, std::vector<Let> lets, std::string value, std::string where) {
     check_new_name(name, where);
     function_index_[name] = static_cast<int>(functions_.size());
@@ -70,7 +81,7 @@ double Library::constant(const std::string& text, const std::string& where) cons
 
 void Library::check_new_name(const std::string& name, const std::string& where) const {
     if (variables_.count(name) || curve_index_.count(name) || function_index_.count(name) ||
-        loop_variables_.count(name))
+        image_index_.count(name) || loop_variables_.count(name))
         throw ConfigError(where + ": the name '" + name + "' is already used");
     for (const auto& b : kBuiltins)
         if (name == b.name) throw ConfigError(where + ": '" + name + "' is a built-in function name");
@@ -334,6 +345,11 @@ private:
         if (const int c = lib_.curve(name); c >= 0) {
             check_args(1);
             emit(Op::Curve, c);
+            return;
+        }
+        if (const auto it = lib_.image_index_.find(name); it != lib_.image_index_.end()) {
+            check_args(2);
+            emit(Op::Image, it->second, 0, -1);
             return;
         }
         fail("unknown function '" + name + "'");

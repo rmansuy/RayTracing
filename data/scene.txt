@@ -36,6 +36,18 @@
 #    Where a plain number is expected (e.g. a position), you can write
 #    a variable name or a formula WITHOUT spaces (e.g. 2*pi, -front_axle).
 #
+#  PICTURES (photo textures)
+#    [image name]          a PNG picture, repeated endlessly like tiles:
+#      file = wall.png       path relative to this file
+#      values = plain        only for pictures that are not photos (heights,
+#                            masks): their values are used as they are
+#    name(u, v)            in a formula: brightness (0..1) of the picture at
+#                          the point u, v (one tile per unit, v downwards)
+#    In a material, the picture's colors multiply the material's color:
+#      photo = name          the picture
+#      photo_u = x / 2       where to read it, as formulas of the position
+#      photo_v = z / 2       x, y, z (here: tiles of 2 m laid on the ground)
+#
 #  OBJECTS
 #    material = name       material of the object
 #    regions = a b c       zones that change the material or cut a hole
@@ -359,13 +371,25 @@ specular_power = 20
 bump = 0.0002 * noise(x * 300, y * 300, z * 300)   # leather grain
 bump_step = 0.0001
 
-[material asphalt]      # wet asphalt: gravel, stains, more or less dry areas
+# Photos of real surfaces (CC0, from polyhaven.com: "Asphalt Track" and "Concrete Wall 003").
+# They are very dark or tinted on their own: the color of the material brings them
+# to the wanted brightness.
+
+[image asphalt_photo]
+file = textures/asphalt_track.png
+
+[image concrete_photo]
+file = textures/concrete_wall_003.png
+
+[material asphalt]      # wet asphalt: photo of the gravel, stains, more or less dry areas
 type = paint
-color = 0.105 0.105 0.11
-let grain = fbm(x * 90, 0.3, z * 90)                        # light and dark gravel
+color = 6.6 7.6 8.4
+photo = asphalt_photo   # one tile covers 2 m of road
+photo_u = x / 2
+photo_v = z / 2
 let stains = fbm(x * 0.6 + 20, 3.1, z * 0.6)                # large stains
 let damp = smoothstep(-0.3, 0.3, fbm(x * 0.22 + 3, 7.7, z * 0.45))   # darker near the puddles
-texture = (1 + 0.35 * grain + 0.22 * stains) * (1.15 - 0.45 * damp)
+texture = (1 + 0.22 * stains) * (1.15 - 0.45 * damp)
 shine = 0.04            # water film: reflections of street lamps and headlights
 fresnel = 1.0
 roughness = 0.18        # reflections smeared by the grain: lights stretch towards the camera
@@ -374,8 +398,11 @@ bump_step = 0.0005
 
 [material worn_asphalt] # wheel tracks: polished asphalt, darker and smoother
 type = paint
-color = 0.060 0.060 0.065
-texture = 1 + 0.25 * fbm(x * 90, 0.3, z * 90) + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
+color = 3.8 4.4 4.8
+photo = asphalt_photo
+photo_u = x / 2
+photo_v = z / 2
+texture = 1 + 0.20 * fbm(x * 0.6 + 20, 3.1, z * 0.6)
 shine = 0.05
 fresnel = 1.0
 roughness = 0.12
@@ -1027,7 +1054,10 @@ material = reflector
 
 [material concrete]     # depot walls, billboard frame
 type = diffuse
-color = 0.10 0.10 0.105
+color = 0.17 0.20 0.25
+photo = concrete_photo  # one tile covers 3 m of wall
+photo_u = (x + z) / 3
+photo_v = -y / 3
 texture = 0.8 + 0.2 * fbm(x * 0.7, y * 0.7, z * 0.7)
 
 [material window_warm]  # lit windows: warm bulbs

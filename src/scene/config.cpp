@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
@@ -197,6 +198,14 @@ void Config::build_library() {
     for (const Section* s : all("curve")) {
         if (s->name.empty()) throw ConfigError(s->where() + " a curve needs a name: [curve my_name]");
         lib->define_curve(s->name, s->row_tokens(), s->where());
+    }
+    for (const Section* s : all("image")) {
+        if (s->name.empty()) throw ConfigError(s->where() + " an image needs a name: [image my_name]");
+        // The path is relative to the folder of the scene file.
+        const auto path = std::filesystem::path(s->file).parent_path() / s->text("file");
+        const bool photo = s->choice("values", {"color", "plain"}, "color") == "color";
+        lib->define_image(s->name, std::make_shared<PngImage>(PngImage::load(path.string(), s->where_of("file"), photo)),
+                          s->where());
     }
     for (const Section* s : all("function")) {
         if (s->name.empty()) throw ConfigError(s->where() + " a function needs a name: [function my_name]");
