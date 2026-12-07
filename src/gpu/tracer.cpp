@@ -441,7 +441,8 @@ Scatter shade_glass(const Spot& s, Rng& rng) {
 }
 
 // What the ray hits, without the fog (as trace_clear); `distance` receives how far.
-Scatter trace_clear(const Tables& tables, const Ray& ray, const Place& place, Rng& rng, float& distance, bool& met) {
+Scatter trace_clear(const Tables& tables, const Ray& ray, const Place& place, Rng& rng, float& distance, bool& met,
+                    Seen* seen) {
     const F3 direction(ray.direction);
     const F3 dir = unit(direction);
     const bool sharp = place.bounces == 0;
@@ -459,6 +460,13 @@ Scatter trace_clear(const Tables& tables, const Ray& ray, const Place& place, Rn
 
     const Material& m = tables.materials[hit.material];
     const F3 n(hit.normal), point(hit.point);
+    if (seen && m.type != kLight) {
+        store(seen->albedo, color_at(tables, m, F3(hit.local)));
+        seen->surface = 1;
+        store(seen->normal, n);
+        seen->depth = distance;
+        store(seen->position, point);
+    }
     const Spot spot{tables, ray,  hit, m, place, dir, n, point + epsilon * n, point - epsilon * n, F3(hit.local),
                     std::min(std::max(dot(-dir, n), 0.0f), 1.0f), sharp};
     switch (m.type) {
@@ -521,7 +529,8 @@ F3 fog_glow(const Tables& tables, const Ray& ray, const F3& dir, float distance,
 
 }  // namespace
 
-Light trace(const Tables& tables, const Ray& first_ray, Rng& rng) {
+Light trace(const Tables& tables, const Ray& first_ray, Rng& rng, Seen* seen) {
+    if (seen) *seen = Seen{};
     // The tree of rays, walked without any function calling itself (as trace of the engine).
     struct Waiting {
         Ray ray;
@@ -547,7 +556,7 @@ Light trace(const Tables& tables, const Ray& first_ray, Rng& rng) {
         const Waiting next = waiting[--waiting_count];
         float distance = 0;
         bool met = false;
-        const Scatter surface = trace_clear(tables, next.ray, next.place, rng, distance, met);
+        const Scatter surface = trace_clear(tables, next.ray, next.place, rng, distance, met, open_count == 0 ? seen : nullptr);
         if (open_count == 0 && met) result.met = 1;
         float through = 1;
         F3 glow{0, 0, 0};
@@ -575,6 +584,43 @@ Light trace(const Tables& tables, const Ray& first_ray, Rng& rng) {
             --parent.missing;
         }
     }
+}
+
+void add_sample(Sums& sums, const Light& light, const Seen& seen) {
+    const float* c = light.color;
+    if (!(std::fabs(c[0] + c[1] + c[2]) <= 3.0e38f)) return;  // not a number, or endless
+    const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    sums.brightness += l;
+    sums.brightness2 += l * l;
+    for (int k = 0; k < 3; ++k) sums.light[k] += c[k];
+    if (seen.surface == 0) return;
+    sums.on_surface += 1;
+    sums.depth += seen.depth;
+    for (int k = 0; k < 3; ++k) {
+        sums.albedo[k] += seen.albedo[k];
+        sums.normal[k] += seen.normal[k];
+        sums.position[k] += seen.position[k];
+    }
+}
+
+RenderResult to_picture(const std::vector<Sums>& sums, int width, int height, int samples) {
+    RenderResult out;
+    out.image = Image(width, height);
+    out.guides = PixelGrid<Guide>(width, height);
+    out.variance = PixelGrid<double>(width, height);
+    const double n = samples;
+    for (std::size_t p = 0; p < sums.size(); ++p) {
+        const Sums& s = sums[p];
+        out.image[p] = Color{s.light[0], s.light[1], s.light[2]} / n;
+        const double mean = s.brightness / n;
+        out.variance[p] = std::max(0.0, s.brightness2 / n - mean * mean) / n;
+        const Vec3 normal{s.normal[0], s.normal[1], s.normal[2]};
+        const double on_surface = s.on_surface;
+        if (2 * on_surface > n && normal.length_squared() > 1e-12)
+            out.guides[p] = {true, Color{s.albedo[0], s.albedo[1], s.albedo[2]} / on_surface, unit_vector(normal),
+                             Point3{s.position[0], s.position[1], s.position[2]} / on_surface, s.depth / on_surface};
+    }
+    return out;
 }
 
 }  // namespace gpu

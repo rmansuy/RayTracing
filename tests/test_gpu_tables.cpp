@@ -6,6 +6,7 @@
 #include <cmath>
 #include <bit>
 #include <cstdint>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -20,6 +21,7 @@
 #include "helpers.h"
 #include "render/camera.h"
 #include "render/integrator.h"
+#include "render/renderer.h"
 #include "render/world.h"
 
 using Catch::Matchers::WithinAbs;
@@ -373,6 +375,40 @@ double compare_tracers(const std::string& scene, int width, int height, int samp
     return static_cast<double>(differ) / (width * height * samples);
 }
 
+// A scene for the whole tracer.
+std::string scene_with_everything() {
+    // Every kind of material, a computed sky with a visible sun, light bouncing between
+    // matte surfaces, fog lit by the lamps.
+    return
+        "[render]\nmax_depth = 8\nepsilon = 0.0001\n"
+        "[camera]\nlook_from = 0 1.5 6\nlook_at = 0 0 0\nup = 0 1 0\nfov = 40\naperture = 0.05\nfocus_distance = 6\n"
+        "[sky]\nred = 0.2 + 0.3 * max(y, 0)\ngreen = 0.3 + 0.2 * max(y, 0)\nblue = 0.5 + 0.4 * smoothstep(-0.2, 0.6, y)\n"
+        "sun_direction = 0.3 1 0.4\nsun_color = 1 0.9 0.8\nsun_glow = 5\nsun_size = 400\n"
+        "[lighting]\nsun = 2\nsun_softness = 1.5\nbounces = 2\nbounce_limit = 3\n"
+        "[fog]\ndensity = 0.03\nheight = 3\ncolor = 0.8 0.85 0.9\nanisotropy = 0.6\nrange = 60\n"
+        "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
+        "[material car]\ntype = paint\ncolor = 0.6 0.1 0.1\nshine = 0.06\nfresnel = 0.8\nspecular = 0.4\nflakes = 0.5\n"
+        "[material wet]\ntype = paint\ncolor = 0.3 0.3 0.32\nshine = 0.04\nroughness = 0.3\n"
+        "bump = 0.002 * noise(8 * x, 0.3, 8 * z)\nbump_step = 0.001\n"
+        "[material chrome]\ntype = metal\ncolor = 0.9 0.9 0.85\n"
+        "[material brushed]\ntype = metal\ncolor = 0.8 0.7 0.5\nroughness = 0.4\n"
+        "[material pane]\ntype = thin_glass\ncolor = 0.8 0.9 0.85\n"
+        "[material crystal]\ntype = glass\ncolor = 0.95 0.95 1\nior = 1.5\n"
+        "[material glow]\ntype = light\ncolor = 3 2 1\n"
+        "[motion slide]\nshift = 0.3 0 0\n"
+        "[plane floor]\ny = -1\nhalf_size = 12\nmaterial = wet\n"
+        "[ellipsoid ball]\ncenter = -1.6 0 0\nradii = 1 1 1\nmaterial = car\n"
+        "[ellipsoid mirror]\ncenter = 0.4 -0.4 -1\nradii = 0.6 0.6 0.6\nmaterial = chrome\n"
+        "[ellipsoid marble]\ncenter = 0.3 -0.6 1.6\nradii = 0.4 0.4 0.4\nmaterial = crystal\n"
+        "[box crate]\nmin = 1.2 -1 -0.6\nmax = 2.2 0 0.4\nmaterial = brushed\nmotion = slide\n"
+        "[box window]\nmin = -0.6 -1 2.6\nmax = 1.4 0.4 2.65\nmaterial = pane\n"
+        "[box wall]\nmin = -4 -1 -3\nmax = 4 2 -2.8\nmaterial = white\n"
+        "[ellipsoid bulb]\ncenter = -0.6 -0.8 1.2\nradii = 0.15 0.15 0.15\nmaterial = glow\n"
+        "[light spot]\nposition = 3 2.5 2\ndirection = -1 -1 -0.6\ncone = 25\ncone_softness = 6\nintensity = 30\n"
+        "color = 0.6 0.8 1\nradius = 0.1\n"
+        "[light bulb]\nposition = -2.5 1.5 2.5\nintensity = 6\ncolor = 1 1 0.8\nradius = 0.05\n";
+}
+
 }  // namespace
 
 TEST_CASE("The tracer on the tables finds the direct light of the engine", "[gpu][light]") {
@@ -410,36 +446,7 @@ TEST_CASE("The tracer on the tables finds the direct light of the engine", "[gpu
 }
 
 TEST_CASE("The tracer on the tables follows reflections, glass, bounces and fog as the engine", "[gpu][light]") {
-    // Every kind of material, a computed sky with a visible sun, light bouncing between
-    // matte surfaces, fog lit by the lamps.
-    const std::string scene =
-        "[render]\nmax_depth = 8\nepsilon = 0.0001\n"
-        "[camera]\nlook_from = 0 1.5 6\nlook_at = 0 0 0\nup = 0 1 0\nfov = 40\naperture = 0.05\nfocus_distance = 6\n"
-        "[sky]\nred = 0.2 + 0.3 * max(y, 0)\ngreen = 0.3 + 0.2 * max(y, 0)\nblue = 0.5 + 0.4 * smoothstep(-0.2, 0.6, y)\n"
-        "sun_direction = 0.3 1 0.4\nsun_color = 1 0.9 0.8\nsun_glow = 5\nsun_size = 400\n"
-        "[lighting]\nsun = 2\nsun_softness = 1.5\nbounces = 2\nbounce_limit = 3\n"
-        "[fog]\ndensity = 0.03\nheight = 3\ncolor = 0.8 0.85 0.9\nanisotropy = 0.6\nrange = 60\n"
-        "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
-        "[material car]\ntype = paint\ncolor = 0.6 0.1 0.1\nshine = 0.06\nfresnel = 0.8\nspecular = 0.4\nflakes = 0.5\n"
-        "[material wet]\ntype = paint\ncolor = 0.3 0.3 0.32\nshine = 0.04\nroughness = 0.3\n"
-        "bump = 0.002 * noise(8 * x, 0.3, 8 * z)\nbump_step = 0.001\n"
-        "[material chrome]\ntype = metal\ncolor = 0.9 0.9 0.85\n"
-        "[material brushed]\ntype = metal\ncolor = 0.8 0.7 0.5\nroughness = 0.4\n"
-        "[material pane]\ntype = thin_glass\ncolor = 0.8 0.9 0.85\n"
-        "[material crystal]\ntype = glass\ncolor = 0.95 0.95 1\nior = 1.5\n"
-        "[material glow]\ntype = light\ncolor = 3 2 1\n"
-        "[motion slide]\nshift = 0.3 0 0\n"
-        "[plane floor]\ny = -1\nhalf_size = 12\nmaterial = wet\n"
-        "[ellipsoid ball]\ncenter = -1.6 0 0\nradii = 1 1 1\nmaterial = car\n"
-        "[ellipsoid mirror]\ncenter = 0.4 -0.4 -1\nradii = 0.6 0.6 0.6\nmaterial = chrome\n"
-        "[ellipsoid marble]\ncenter = 0.3 -0.6 1.6\nradii = 0.4 0.4 0.4\nmaterial = crystal\n"
-        "[box crate]\nmin = 1.2 -1 -0.6\nmax = 2.2 0 0.4\nmaterial = brushed\nmotion = slide\n"
-        "[box window]\nmin = -0.6 -1 2.6\nmax = 1.4 0.4 2.65\nmaterial = pane\n"
-        "[box wall]\nmin = -4 -1 -3\nmax = 4 2 -2.8\nmaterial = white\n"
-        "[ellipsoid bulb]\ncenter = -0.6 -0.8 1.2\nradii = 0.15 0.15 0.15\nmaterial = glow\n"
-        "[light spot]\nposition = 3 2.5 2\ndirection = -1 -1 -0.6\ncone = 25\ncone_softness = 6\nintensity = 30\n"
-        "color = 0.6 0.8 1\nradius = 0.1\n"
-        "[light bulb]\nposition = -2.5 1.5 2.5\nintensity = 6\ncolor = 1 1 0.8\nradius = 0.05\n";
+    const std::string scene = scene_with_everything();
     Color ratio;
     int lit = 0;
     const double differ = compare_tracers(scene, 96, 64, 4, ratio, lit);
@@ -448,6 +455,56 @@ TEST_CASE("The tracer on the tables follows reflections, glass, bounces and fog 
     // may differ more often, the light as a whole must not.
     CHECK(differ < 0.005);
     for (int k = 0; k < 3; ++k) CHECK_THAT(ratio[k], WithinAbs(1, 0.002));
+}
+
+TEST_CASE("The sums of the samples give the picture and the guides of the engine", "[gpu][light]") {
+    const int width = 64, height = 40, samples = 9;
+    const Config config = load_text(scene_with_everything());
+    std::size_t triangles = 0;
+    const World world = build_world(config, triangles);
+    const Camera camera(config.get("camera"), width, height);
+    std::ostringstream progress;
+    const RenderResult expected = render_image(world, camera, width, height, samples, true, 2, progress);
+
+    const gpu::Tables tables = gpu::flatten(world);
+    gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
+    std::vector<gpu::Sums> sums(static_cast<std::size_t>(width) * height);
+    for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(samples); ++s) {
+        view.sample = s;
+        for (std::uint32_t j = 0; j < static_cast<std::uint32_t>(height); ++j)
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); ++i) {
+                Rng rng{0};
+                const gpu::Ray ray = gpu::camera_ray(view, i, j, rng);
+                gpu::Seen seen;
+                const gpu::Light light = gpu::trace(tables, ray, rng, &seen);
+                gpu::add_sample(sums[std::size_t{j} * width + i], light, seen);
+            }
+    }
+    const RenderResult found = gpu::to_picture(sums, width, height, samples);
+
+    int surfaces = 0, other_kind = 0, other_guide = 0, other_light = 0, other_noise = 0;
+    for (std::size_t p = 0; p < sums.size(); ++p) {
+        const Guide& e = expected.guides[p];
+        const Guide& f = found.guides[p];
+        if (e.surface != f.surface) {
+            ++other_kind;
+            continue;
+        }
+        if ((found.image[p] - expected.image[p]).length() > 0.002 + 0.02 * expected.image[p].length()) ++other_light;
+        if (std::abs(found.variance[p] - expected.variance[p]) > 1e-6 + 0.05 * expected.variance[p]) ++other_noise;
+        if (!e.surface) continue;
+        ++surfaces;
+        if ((f.albedo - e.albedo).length() > 0.01 || (f.normal - e.normal).length() > 0.01 ||
+            (f.position - e.position).length() > 0.01 || std::abs(f.depth - e.depth) > 0.01)
+            ++other_guide;
+    }
+    const int pixels = width * height;
+    CHECK(surfaces > pixels / 2);
+    CHECK(surfaces < pixels);   // the light bulb and the sky are no surface
+    CHECK(other_kind < pixels / 200);
+    CHECK(other_guide < pixels / 100);
+    CHECK(other_light < pixels / 50);
+    CHECK(other_noise < pixels / 50);
 }
 
 TEST_CASE("Formulas are written out in the shading language", "[gpu][formula]") {

@@ -1,4 +1,6 @@
-// For one sample of every pixel: the light that comes back along the ray of the camera.
+// For one sample of every pixel: the light that comes back along the ray of the camera,
+// added to the sums of the pixel together with what the ray first met (the guides of the
+// removal of the grain).
 // The whole path tracer: surfaces lit by the sun and the lamps with their shadows,
 // reflections, glass, sky, bounces between matte surfaces, fog. Follows gpu::trace
 // (src/gpu/tracer.cpp) and gpu::transmittance (src/gpu/tables.cpp) step by step. Needs
@@ -32,6 +34,17 @@ struct Tracing {
 @group(0) @binding(17) var<storage, read> lamps: array<Lamp>;
 @group(0) @binding(18) var<storage, read_write> lights: array<vec4f>;
 @group(0) @binding(19) var<uniform> tracing: Tracing;
+
+// What a camera ray first meets, and what the samples of a pixel add up to (see Seen
+// and Sums in src/gpu/tables.h).
+struct Seen { albedo: vec3f, surface: f32, normal: vec3f, depth: f32, position: vec3f }
+struct Sums {
+    light: vec3f, brightness: f32,
+    albedo: vec3f, brightness2: f32,
+    normal: vec3f, on_surface: f32,
+    position: vec3f, depth: f32,
+}
+@group(0) @binding(20) var<storage, read_write> sums: array<Sums>;
 
 const PI = 3.14159265358979323846;
 
@@ -512,19 +525,24 @@ fn shade_glass(s: Spot, rng: ptr<function, Rng>) -> Scatter {
 }
 
 // What a ray finds, without the fog.
-struct Found { surface: Scatter, distance: f32, met: bool }
+struct Found { surface: Scatter, distance: f32, met: bool, seen: Seen }
 
-fn trace_clear(ray: Ray, place: Place, rng: ptr<function, Rng>) -> Found {
+// `look`: also tells what the ray meets.
+fn trace_clear(ray: Ray, place: Place, look: bool, rng: ptr<function, Rng>) -> Found {
+    var seen = Seen(vec3f(0.0), 0.0, vec3f(0.0), 0.0, vec3f(0.0));
     let dir = unit(ray.direction);
     let sharp = place.bounces == 0u;
     let hit = surface_hit(ray, lighting.epsilon);
     if (hit.triangle == NOTHING) {
         var sky = nothing_back();
         sky.light = sky_color(dir, sharp);
-        return Found(sky, FAR, false);
+        return Found(sky, FAR, false, seen);
     }
     let distance = hit.t * sqrt(dot(ray.direction, ray.direction));
     let n = hit.normal;
+    if (look && materials[hit.material].kind != LIGHT) {
+        seen = Seen(color_at(hit.material, hit.local), 1.0, n, distance, hit.point);
+    }
     let spot = Spot(ray.time, hit, place, dir, hit.point + lighting.epsilon * n, hit.point - lighting.epsilon * n,
                     min(max(dot(-dir, n), 0.0), 1.0), sharp);
     var surface: Scatter;
@@ -539,7 +557,7 @@ fn trace_clear(ray: Ray, place: Place, rng: ptr<function, Rng>) -> Found {
             surface.light = materials[hit.material].albedo;  // a light: always shows its color
         }
     }
-    return Found(surface, distance, true);
+    return Found(surface, distance, true, seen);
 }
 
 // Light scattered towards the ray's origin by the fog lying over its first `distance`
@@ -595,7 +613,10 @@ struct Open { light: vec3f, through: f32, glow: vec3f, weight: vec3f, limit: f32
 // The rays form a tree: the camera ray, the rays that start where it hit, and so on. It
 // is walked without any function calling itself: the rays still to trace wait in
 // `waiting`, and `open` holds the rays whose branches are not all back yet.
-fn trace(first_ray: Ray, rng: ptr<function, Rng>) -> vec4f {
+struct Traced { light: vec4f, seen: Seen }
+
+fn trace(first_ray: Ray, rng: ptr<function, Rng>) -> Traced {
+    var seen: Seen;
     var waiting: array<Waiting, MAX_DEPTH + 2>;
     var open: array<Open, MAX_DEPTH + 1>;
     var waiting_count = 1;
@@ -606,8 +627,11 @@ fn trace(first_ray: Ray, rng: ptr<function, Rng>) -> vec4f {
     loop {
         waiting_count--;
         let next = waiting[waiting_count];
-        let found = trace_clear(next.ray, next.place, rng);
-        if (open_count == 0 && found.met) { met = 1.0; }
+        let found = trace_clear(next.ray, next.place, open_count == 0, rng);
+        if (open_count == 0) {
+            seen = found.seen;
+            if (found.met) { met = 1.0; }
+        }
         var through = 1.0;
         var glow = vec3f(0.0);
         if (lighting.fog_on != 0u) {
@@ -628,12 +652,12 @@ fn trace(first_ray: Ray, rng: ptr<function, Rng>) -> vec4f {
             open_count--;
             let done = open[open_count];
             let light = done.through * done.light + done.glow;
-            if (open_count == 0) { return vec4f(light, met); }
+            if (open_count == 0) { return Traced(vec4f(light, met), seen); }
             open[open_count - 1].light += done.weight * min(light, vec3f(done.limit));
             open[open_count - 1].missing--;
         }
     }
-    return vec4f(0.0);
+    return Traced(vec4f(0.0), seen);
 }
 
 @compute @workgroup_size(8, 8)
@@ -641,5 +665,26 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= view.width || id.y >= view.height) { return; }
     var rng: Rng;
     let ray = camera_ray(id.x, id.y, &rng);
-    lights[id.y * view.width + id.x] = trace(ray, &rng);
+    let traced = trace(ray, &rng);
+    let pixel = id.y * view.width + id.x;
+    lights[pixel] = traced.light;
+
+    // One more sample of the pixel (as gpu::add_sample); the first one starts the sums.
+    var sum = Sums(vec3f(0.0), 0.0, vec3f(0.0), 0.0, vec3f(0.0), 0.0, vec3f(0.0), 0.0);
+    if (view.sample != 0u) { sum = sums[pixel]; }
+    let c = traced.light.xyz;
+    if (abs(c.x + c.y + c.z) <= 3.0e38) {  // otherwise not a number, or endless
+        let l = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+        sum.light += c;
+        sum.brightness += l;
+        sum.brightness2 += l * l;
+        if (traced.seen.surface != 0.0) {
+            sum.on_surface += 1.0;
+            sum.depth += traced.seen.depth;
+            sum.albedo += traced.seen.albedo;
+            sum.normal += traced.seen.normal;
+            sum.position += traced.seen.position;
+        }
+    }
+    sums[pixel] = sum;
 }

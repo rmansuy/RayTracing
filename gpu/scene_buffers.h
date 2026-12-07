@@ -11,7 +11,7 @@
 namespace gpu {
 
 inline constexpr std::uint32_t kViewBinding = 0, kHitsBinding = 4, kLampsBinding = 17, kLightsBinding = 18,
-                               kTracingBinding = 19;
+                               kTracingBinding = 19, kSumsBinding = 20;
 
 // The tables gpu/scene.wgsl reads; `view_buffer` is the one that changes at each sample.
 inline std::vector<Bound> scene_buffers(const Device& d, const Tables& t, WGPUBuffer view_buffer) {

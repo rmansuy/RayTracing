@@ -7,11 +7,20 @@
 
 #include "core/sampling.h"
 #include "gpu/tables.h"
+#include "render/renderer.h"
 
 namespace gpu {
 
 // Light coming back along the ray: surfaces lit by the sun and the lamps, reflections,
 // glass, sky, bounces between matte surfaces, fog. `rng` must be the one camera_ray left.
-Light trace(const Tables& tables, const Ray& ray, Rng& rng);
+// `seen`, when given, receives what the ray first meets.
+Light trace(const Tables& tables, const Ray& ray, Rng& rng, Seen* seen = nullptr);
+
+// One more sample of a pixel (samples whose light is not a number are left out).
+void add_sample(Sums& sums, const Light& light, const Seen& seen);
+
+// The picture and its guides from the sums of `samples` samples per pixel, as
+// render_image gives them.
+RenderResult to_picture(const std::vector<Sums>& sums, int width, int height, int samples);
 
 }  // namespace gpu

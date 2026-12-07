@@ -194,9 +194,10 @@ inline Shader make_shader(const Device& d, const std::string& shader, const std:
 }
 
 // Runs the program over groups_x * groups_y work groups, then copies `results` into
-// `copy` (a buffer made with MapRead | CopyDst) so that it can be read back.
+// `copy` (a buffer made with MapRead | CopyDst) so that it can be read back. Without
+// `results`, nothing is copied.
 inline void run(const Device& d, const Shader& program, std::uint32_t groups_x, std::uint32_t groups_y,
-                WGPUBuffer results, WGPUBuffer copy) {
+                WGPUBuffer results = nullptr, WGPUBuffer copy = nullptr) {
     const WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(d.device, nullptr);
     const WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
     wgpuComputePassEncoderSetPipeline(pass, program.pipeline);
@@ -204,6 +205,16 @@ inline void run(const Device& d, const Shader& program, std::uint32_t groups_x, 
     wgpuComputePassEncoderDispatchWorkgroups(pass, groups_x, groups_y, 1);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
+    if (results) wgpuCommandEncoderCopyBufferToBuffer(encoder, results, 0, copy, 0, wgpuBufferGetSize(results));
+    const WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuQueueSubmit(d.queue, 1, &commands);
+    wgpuCommandBufferRelease(commands);
+    wgpuCommandEncoderRelease(encoder);
+}
+
+// Copies `results` into `copy`, once the work already asked for is done.
+inline void copy_out(const Device& d, WGPUBuffer results, WGPUBuffer copy) {
+    const WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(d.device, nullptr);
     wgpuCommandEncoderCopyBufferToBuffer(encoder, results, 0, copy, 0, wgpuBufferGetSize(results));
     const WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
     wgpuQueueSubmit(d.queue, 1, &commands);

@@ -2,8 +2,9 @@
 // ray of the camera and follows it through the scene as the engine does (gpu/trace.wgsl):
 // surfaces lit by the sun and the lamps, shadows, reflections, glass, sky, bounces, fog.
 // The first samples are also computed here by the same tracer walking the same tables
-// (gpu::trace) and compared. The picture is then developed as the engine's, without the
-// removal of the grain.
+// (gpu::trace) and compared. The samples are added up on the graphics processor, with
+// what guides the removal of the grain; the sums are read back once, at the end, and the
+// picture is developed as the engine's.
 //
 // Usage: gpu_render [scene.txt] [output.ppm] [width] [samples] [samples to check]
 //        (width and samples, when given, override the values of the scene file)
@@ -57,7 +58,6 @@ int run(int argc, char* argv[]) {
     const int samples = std::clamp(argc > 4 ? std::atoi(argv[4]) : render_cfg.integer("samples"), 1, 65536);
     const int checked = std::clamp(argc > 5 ? std::atoi(argv[5]) : 2, 0, samples);
     DevelopSettings develop_settings = DevelopSettings::read(render_cfg);
-    develop_settings.denoise = 0;  // the denoiser needs what the pixels show, not computed here
 
     std::size_t triangle_count = 0;
     const World world = build_world(config, triangle_count);
@@ -86,9 +86,13 @@ int run(int argc, char* argv[]) {
     const std::uint64_t light_bytes = pixels * sizeof(gpu::Light);
     const WGPUBuffer lights_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, light_bytes);
     const WGPUBuffer copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, light_bytes);
+    const std::uint64_t sums_bytes = pixels * sizeof(gpu::Sums);
+    const WGPUBuffer sums_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, sums_bytes);
+    const WGPUBuffer sums_copy = gpu::make_buffer(*device, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, sums_bytes);
     std::vector<gpu::Bound> buffers = gpu::scene_buffers(*device, tables, view_buffer);
     buffers.push_back({gpu::kLampsBinding, gpu::make_table(*device, tables.lamps)});
     buffers.push_back({gpu::kLightsBinding, lights_buffer, gpu::Use::Write});
+    buffers.push_back({gpu::kSumsBinding, sums_buffer, gpu::Use::Write});
     buffers.push_back({gpu::kTracingBinding, gpu::make_buffer(*device, WGPUBufferUsage_Uniform, sizeof tables.tracing, &tables.tracing),
                        gpu::Use::Constants});
     const auto compile_start = std::chrono::steady_clock::now();
@@ -102,26 +106,21 @@ int run(int argc, char* argv[]) {
     if (!gpu::read_back(*device, copy, found)) return 1;
     std::printf("Shader made ready in %.2f s\n", seconds_since(compile_start));
 
-    Image picture(width, height);
     std::size_t same = 0, close = 0, apart = 0, odd = 0;
     double gpu_seconds = 0, cpu_seconds = 0;
     Color gpu_sum{0, 0, 0}, cpu_sum{0, 0, 0};
     const unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
     std::vector<gpu::Light> expected(pixels);
+    std::vector<gpu::Sums> sums, expected_sums(pixels);
 
-    for (int s = 0; s < samples; ++s) {
+    // The first samples: read back one by one, and compared.
+    for (int s = 0; s < checked; ++s) {
         view.sample = static_cast<std::uint32_t>(s);
         const auto gpu_start = std::chrono::steady_clock::now();
         wgpuQueueWriteBuffer(device->queue, view_buffer, 0, &view, sizeof view);
         gpu::run(*device, program, groups_x, groups_y, lights_buffer, copy);
         if (!gpu::read_back(*device, copy, found)) return 1;
         gpu_seconds += seconds_since(gpu_start);
-
-        for (std::size_t p = 0; p < pixels; ++p) {
-            const Color c{found[p].color[0], found[p].color[1], found[p].color[2]};
-            if (std::isfinite(c.x + c.y + c.z)) picture[p] += c / samples;
-        }
-        if (s >= checked) continue;
 
         // The same sample here, on every core.
         const auto cpu_start = std::chrono::steady_clock::now();
@@ -131,7 +130,10 @@ int run(int argc, char* argv[]) {
                 for (int i = 0; i < width; ++i) {
                     Rng rng{0};
                     const gpu::Ray ray = gpu::camera_ray(view, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j), rng);
-                    expected[static_cast<std::size_t>(j) * width + i] = gpu::trace(tables, ray, rng);
+                    const std::size_t p = static_cast<std::size_t>(j) * width + i;
+                    gpu::Seen seen;
+                    expected[p] = gpu::trace(tables, ray, rng, &seen);
+                    gpu::add_sample(expected_sums[p], expected[p], seen);
                 }
         };
         std::vector<std::thread> threads;
@@ -162,9 +164,36 @@ int run(int argc, char* argv[]) {
         }
     }
 
+    // What the checked samples add up to, guides included.
+    std::size_t other_guides = 0;
+    if (checked > 0) {
+        gpu::copy_out(*device, sums_buffer, sums_copy);
+        if (!gpu::read_back(*device, sums_copy, sums)) return 1;
+        for (std::size_t p = 0; p < pixels; ++p) {
+            const gpu::Sums& g = sums[p];
+            const gpu::Sums& c = expected_sums[p];
+            float gap = std::abs(g.on_surface - c.on_surface) + std::abs(g.depth - c.depth);
+            for (int k = 0; k < 3; ++k)
+                gap += std::abs(g.albedo[k] - c.albedo[k]) + std::abs(g.normal[k] - c.normal[k]) + std::abs(g.position[k] - c.position[k]);
+            if (!(gap <= 0.01f * static_cast<float>(checked))) ++other_guides;
+        }
+    }
+
+    // The other samples: only their sums come back, once they are all done.
+    const auto rest_start = std::chrono::steady_clock::now();
+    for (int s = checked; s < samples; ++s) {
+        view.sample = static_cast<std::uint32_t>(s);
+        wgpuQueueWriteBuffer(device->queue, view_buffer, 0, &view, sizeof view);
+        gpu::run(*device, program, groups_x, groups_y);
+        wgpuDevicePoll(device->device, false, nullptr);
+    }
+    gpu::copy_out(*device, sums_buffer, sums_copy);
+    if (!gpu::read_back(*device, sums_copy, sums)) return 1;
+    gpu_seconds += seconds_since(rest_start);
+
     const double rays = static_cast<double>(pixels) * samples, checked_rays = static_cast<double>(pixels) * checked;
-    std::printf("Graphics processor: %.2f s for %d samples (%.1f million camera rays/s, results read back included)\n",
-                gpu_seconds, samples, rays / gpu_seconds / 1e6);
+    std::printf("Graphics processor: %.2f s for %d samples (%.1f million camera rays/s)\n", gpu_seconds, samples,
+                rays / gpu_seconds / 1e6);
     if (checked > 0) {
         std::printf("Processor, %u threads, same tables: %.2f s for %d samples (%.1f million camera rays/s)\n", thread_count,
                     cpu_seconds, checked, checked_rays / cpu_seconds / 1e6);
@@ -174,9 +203,15 @@ int run(int argc, char* argv[]) {
         if (odd > 0) std::printf("Samples with an absurd value (left out below): %zu\n", odd);
         std::printf("Light summed over them: graphics processor / processor = %.5f %.5f %.5f\n", gpu_sum.x / cpu_sum.x,
                     gpu_sum.y / cpu_sum.y, gpu_sum.z / cpu_sum.z);
+        std::printf("Pixels whose guides for the removal of the grain differ: %.3f %%\n",
+                    100.0 * static_cast<double>(other_guides) / static_cast<double>(pixels));
     }
 
-    develop(picture, PixelGrid<Guide>{}, PixelGrid<double>{}, develop_settings);
+    RenderResult result = gpu::to_picture(sums, width, height, samples);
+    Image& picture = result.image;
+    const auto develop_start = std::chrono::steady_clock::now();
+    develop(picture, result.guides, std::move(result.variance), develop_settings);
+    std::printf("Picture developed in %.2f s\n", seconds_since(develop_start));
     if (!write_ppm(output, picture)) {
         std::fprintf(stderr, "cannot open %s for writing\n", output);
         return 1;

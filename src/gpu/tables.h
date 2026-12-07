@@ -252,6 +252,30 @@ struct Light {
     float met;  // 1 if the ray landed on a surface
 };
 
+// What a camera ray first meets (see Guide): guides the removal of the grain.
+struct Seen {
+    float albedo[3];
+    float surface;  // 1 on a surface; 0 on the sky or a light, which are left untouched
+    float normal[3];
+    float depth;
+    float position[3];
+    float unused;
+};
+
+// What the samples of a pixel add up to: the picture, and what guides the removal of
+// its grain (as the sums of render_image).
+struct Sums {
+    float light[3];
+    float brightness;   // sum of the luminances...
+    float albedo[3];
+    float brightness2;  // ...and of their squares: how noisy the pixel is
+    float normal[3];
+    float on_surface;   // samples that met a surface; the sums of what they saw are around
+    float position[3];
+    float depth;
+};
+static_assert(sizeof(Seen) == 48 && sizeof(Sums) == 64);
+
 // The shaders read these tables byte for byte.
 static_assert(sizeof(Node) == 32 && sizeof(Triangle) == 48 && sizeof(Part) == 64 && sizeof(View) == 112 &&
               sizeof(FirstHit) == 24 && sizeof(SurfaceHit) == 64 && sizeof(Light) == 16 && sizeof(Lamp) == 80 &&
