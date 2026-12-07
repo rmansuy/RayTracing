@@ -80,7 +80,8 @@ int run(int argc, char* argv[]) {
     if (before.empty() || formulas.empty() || after.empty()) return 1;
     // The tracer keeps a ray waiting for each step of the longest chain: the shader is told its length.
     const std::string shader =
-        "const MAX_DEPTH = " + std::to_string(tables.tracing.max_depth) + ";\n" + before + formulas + after;
+        "const MAX_DEPTH = " + std::to_string(tables.tracing.max_depth) + ";\n" + gpu::scene_constants(tables) + before +
+        formulas + after;
     std::printf("Formulas: %zu, %s\n", tables.programs.size(), interpret ? "run one instruction at a time" : "translated into the shading language");
     const WGPUBuffer view_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Uniform, sizeof view, &view);
     const std::uint64_t light_bytes = pixels * sizeof(gpu::Light);

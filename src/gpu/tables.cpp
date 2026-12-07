@@ -1,6 +1,7 @@
 #include "gpu/tables.h"
 
 #include <algorithm>
+#include <utility>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -635,15 +636,16 @@ void transmittance(const Tables& tables, const Ray& ray, float t_min, float t_ma
         const F3 inv_dir{1 / direction.x, 1 / direction.y, 1 / direction.z};
 
         // As Mesh::transmittance: every triangle on the way counts, in any order.
+        // Only the boxes the ray goes through are put on the stack.
+        if (enters(tables.nodes[part.root], origin, inv_dir, t_min, t_max) < 0) continue;
         std::uint32_t stack[kStackSize];
         int top = 0;
         stack[top++] = part.root;
         while (top > 0) {
             const Node& node = tables.nodes[stack[--top]];
-            if (enters(node, origin, inv_dir, t_min, t_max) < 0) continue;
             if ((node.b & kLeaf) == 0) {
-                stack[top++] = node.a;
-                stack[top++] = node.b;
+                if (enters(tables.nodes[node.a], origin, inv_dir, t_min, t_max) >= 0) stack[top++] = node.a;
+                if (enters(tables.nodes[node.b], origin, inv_dir, t_min, t_max) >= 0) stack[top++] = node.b;
                 continue;
             }
             const std::uint32_t end = node.a + (node.b & ~kLeaf);
@@ -693,6 +695,25 @@ void transmittance(const Tables& tables, const Ray& ray, float t_min, float t_ma
 }
 
 std::uint32_t lattice(std::int32_t x, std::int32_t y, std::int32_t z) { return lattice_hash(x, y, z); }
+
+std::uint32_t tree_depth(const Tables& tables) {
+    std::uint32_t deepest = 0;
+    for (const Part& part : tables.parts) {
+        if (part.root == kNothing) continue;
+        // Walked with a stack of (node, its depth): the trees may be deep.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> stack{{part.root, 1}};
+        while (!stack.empty()) {
+            const auto [index, depth] = stack.back();
+            stack.pop_back();
+            deepest = std::max(deepest, depth);
+            const Node& node = tables.nodes[index];
+            if ((node.b & kLeaf) != 0) continue;
+            stack.push_back({node.a, depth + 1});
+            stack.push_back({node.b, depth + 1});
+        }
+    }
+    return deepest;
+}
 
 void formula_at(const Tables& tables, std::uint32_t program, const float* p, float* values) {
     float slots[expr::kMaxSlots + 2];

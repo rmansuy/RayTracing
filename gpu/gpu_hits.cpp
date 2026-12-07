@@ -74,7 +74,7 @@ int run(int argc, char* argv[]) {
     const std::string formulas = interpret ? gpu::read_shaders({"gpu/formula_interpreter.wgsl"}) : gpu::formulas_to_wgsl(tables);
     const std::string after = gpu::read_shaders({"gpu/scene.wgsl", "gpu/hits.wgsl"});
     if (before.empty() || formulas.empty() || after.empty()) return 1;
-    const std::string shader = before + formulas + after;
+    const std::string shader = gpu::scene_constants(tables) + before + formulas + after;
     std::printf("Formulas: %zu, %s\n", tables.programs.size(), interpret ? "run one instruction at a time" : "translated into the shading language");
     const WGPUBuffer view_buffer = gpu::make_buffer(*device, WGPUBufferUsage_Uniform, sizeof view, &view);
     const std::uint64_t hit_bytes = pixels * sizeof(gpu::SurfaceHit);

@@ -63,18 +63,22 @@ fn transmittance(ray: Ray, t_min: f32, t_max: f32) -> vec3f {
         let inv_dir = vec3f(1.0) / direction;
 
         // Every triangle on the way counts, in any order.
+        // Only the boxes the ray goes through are put on the stack.
+        if (enters(parts[p].root, origin, inv_dir, t_min, t_max) < 0.0) { continue; }
         stack[0] = parts[p].root;
         var top = 1;
         while (top > 0) {
             top--;
-            let index = stack[top];
-            if (enters(index, origin, inv_dir, t_min, t_max) < 0.0) { continue; }
-            let node = nodes[index];
+            let node = nodes[stack[top]];
             if ((node.b & LEAF) == 0u) {
-                stack[top] = node.a;
-                top++;
-                stack[top] = node.b;
-                top++;
+                if (enters(node.a, origin, inv_dir, t_min, t_max) >= 0.0) {
+                    stack[top] = node.a;
+                    top++;
+                }
+                if (enters(node.b, origin, inv_dir, t_min, t_max) >= 0.0) {
+                    stack[top] = node.b;
+                    top++;
+                }
                 continue;
             }
             let end = node.a + (node.b & ~LEAF);

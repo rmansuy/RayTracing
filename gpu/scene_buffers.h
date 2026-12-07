@@ -3,6 +3,7 @@
 // Sends the tables of a scene (src/gpu/tables.h) to the graphics processor, each one
 // under the binding number gpu/scene.wgsl knows it by.
 
+#include <string>
 #include <vector>
 
 #include "device.h"
@@ -12,6 +13,16 @@ namespace gpu {
 
 inline constexpr std::uint32_t kViewBinding = 0, kHitsBinding = 4, kLampsBinding = 17, kLightsBinding = 18,
                                kTracingBinding = 19, kSumsBinding = 20;
+
+// The constants gpu/scene.wgsl needs: the walks of the trees keep at most one node
+// waiting per level, so their stacks are made just large enough (a smaller stack leaves
+// more room on the graphics processor for other pixels). A size that is a power of two
+// was measured 20 % slower on Metal (night scene, Apple M5): one more place avoids it.
+inline std::string scene_constants(const Tables& t) {
+    std::uint32_t size = tree_depth(t) + 1;
+    if ((size & (size - 1)) == 0) ++size;
+    return "const STACK_SIZE = " + std::to_string(size) + ";\n";
+}
 
 // The tables gpu/scene.wgsl reads; `view_buffer` is the one that changes at each sample.
 inline std::vector<Bound> scene_buffers(const Device& d, const Tables& t, WGPUBuffer view_buffer) {

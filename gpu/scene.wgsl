@@ -1,13 +1,13 @@
 // The scene on the graphics processor: its tables (the ones of src/gpu/tables.h), the
 // rays of the camera, the first triangle a ray meets and what the surface is like there.
 // Follows gpu::camera_ray, gpu::first_hit and gpu::surface_hit (src/gpu/tables.cpp) step
-// by step. Needs rng.wgsl, formula.wgsl and the formulas before it; the shader that comes after says
-// what is computed for each pixel.
+// by step. Needs rng.wgsl, formula.wgsl and the formulas before it, and the constant
+// STACK_SIZE (see scene_constants); the shader that comes after says what is computed for
+// each pixel.
 
 const LEAF = 0x80000000u;
 const NOTHING = 0xffffffffu;
 const FAR = 3.0e38;
-const STACK_SIZE = 96;
 
 struct View {
     look_from: vec3f, lens_radius: f32,
@@ -106,22 +106,22 @@ fn turned(v: vec3f, axis: vec3f, angle: f32) -> vec3f {
 
 // Distance at which the ray enters the box, or -1 if it misses it between t_min and t_max.
 fn enters(index: u32, origin: vec3f, inv_dir: vec3f, t_min_in: f32, t_max_in: f32) -> f32 {
-    let lo = nodes[index].lo;
-    let hi = nodes[index].hi;
+    // The three slabs at once; a distance that is not a number (ray in the plane of a
+    // side) changes nothing, as in the processor's loop.
+    let t0 = (nodes[index].lo - origin) * inv_dir;
+    let t1 = (nodes[index].hi - origin) * inv_dir;
+    let backwards = inv_dir < vec3f(0.0);
+    let near = select(t0, t1, backwards);
+    let far = select(t1, t0, backwards);
     var t_min = t_min_in;
     var t_max = t_max_in;
-    for (var i = 0; i < 3; i++) {
-        var t0 = (lo[i] - origin[i]) * inv_dir[i];
-        var t1 = (hi[i] - origin[i]) * inv_dir[i];
-        if (inv_dir[i] < 0.0) {
-            let swapped = t0;
-            t0 = t1;
-            t1 = swapped;
-        }
-        if (t0 > t_min) { t_min = t0; }
-        if (t1 < t_max) { t_max = t1; }
-        if (t_max < t_min) { return -1.0; }
-    }
+    t_min = select(t_min, near.x, near.x > t_min);
+    t_min = select(t_min, near.y, near.y > t_min);
+    t_min = select(t_min, near.z, near.z > t_min);
+    t_max = select(t_max, far.x, far.x < t_max);
+    t_max = select(t_max, far.y, far.y < t_max);
+    t_max = select(t_max, far.z, far.z < t_max);
+    if (t_max < t_min) { return -1.0; }
     return t_min;
 }
 

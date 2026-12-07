@@ -322,4 +322,8 @@ void picture_color(const Tables& tables, std::uint32_t image, float u, float v, 
 // The scrambled number of a small cube of space (expr::lattice_hash).
 std::uint32_t lattice(std::int32_t x, std::int32_t y, std::int32_t z);
 
+// Number of levels of the deepest tree: the walks of the trees never keep more nodes
+// waiting than that.
+std::uint32_t tree_depth(const Tables& tables);
+
 }  // namespace gpu

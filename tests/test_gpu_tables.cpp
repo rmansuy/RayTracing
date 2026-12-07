@@ -467,6 +467,9 @@ TEST_CASE("The sums of the samples give the picture and the guides of the engine
     const RenderResult expected = render_image(world, camera, width, height, samples, true, 2, progress);
 
     const gpu::Tables tables = gpu::flatten(world);
+    // The stacks of the shaders are as deep as the deepest tree.
+    CHECK(gpu::tree_depth(tables) > 2);
+    CHECK(gpu::tree_depth(tables) < static_cast<std::uint32_t>(gpu::kStackSize));
     gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
     std::vector<gpu::Sums> sums(static_cast<std::size_t>(width) * height);
     for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(samples); ++s) {
