@@ -29,7 +29,7 @@ Requirements: `clang++` with C++20 support (Xcode Command Line Tools on macOS) a
 make run
 ```
 
-This compiles the program and writes `render.ppm` (1280×720, about 6 minutes on a 10-core Mac). To get a PNG on macOS:
+This compiles the program and writes `render.ppm` (1280×720, about 2.5 minutes on a 10-core Mac). To get a PNG on macOS:
 
 ```bash
 sips -s format png render.ppm --out render.png

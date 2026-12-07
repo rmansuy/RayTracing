@@ -82,7 +82,7 @@
 [render]
 width = 1280            # image size in pixels
 height = 720
-samples = 144           # rays per pixel: the more there are, the less grainy the image
+samples = 64            # rays per pixel: the more there are, the less grainy the image
 max_depth = 10          # maximum length of a ray chain (reflections, windows)
 epsilon = 0.001         # offset preventing a ray from hitting its own origin
 exposure = 0.8          # overall brightness of the photo
