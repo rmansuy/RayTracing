@@ -78,8 +78,10 @@ fn camera_ray(i: u32, j: u32, rng: ptr<function, Rng>) -> Ray {
     var du = random_float(rng);
     var dv = random_float(rng);
     if (view.sample < view.grid * view.grid) {
-        du = (f32(view.sample % view.grid) + du) / f32(view.grid);
-        dv = (f32(view.sample / view.grid) + dv) / f32(view.grid);
+        // The squares of the grid are taken in an order that jumps all over the pixel.
+        let square = view.sample * 7919u % (view.grid * view.grid);
+        du = (f32(square % view.grid) + du) / f32(view.grid);
+        dv = (f32(square / view.grid) + dv) / f32(view.grid);
     }
     let target_point = view.pixel00 + (f32(i) + du) * view.pixel_du + (f32(j) + dv) * view.pixel_dv;
     var origin = view.look_from;

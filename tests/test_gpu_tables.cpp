@@ -154,7 +154,8 @@ TEST_CASE("The rays of the tables are the rays of the renderer", "[gpu]") {
             for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); i += 5) {
                 // What the renderer does for this sample of this pixel.
                 Rng rng{s, std::uint64_t{j} * width + i};
-                const double du = (s % 4 + random_double(rng)) / 4, dv = (s / 4 + random_double(rng)) / 4;
+                const std::uint32_t square = s * 7919u % 16;  // the squares of the grid, out of order
+                const double du = (square % 4 + random_double(rng)) / 4, dv = (square / 4 + random_double(rng)) / 4;
                 const Ray expected = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
                 const double time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;
 
@@ -353,8 +354,9 @@ double compare_tracers(const std::string& scene, int width, int height, int samp
                 Rng rng{s, std::uint64_t{j} * width + i};
                 double du = random_double(rng), dv = random_double(rng);
                 if (s < grid * grid) {
-                    du = (s % grid + du) / grid;
-                    dv = (s / grid + dv) / grid;
+                    const int square = static_cast<int>(s * 7919LL % (grid * grid));
+                    du = (square % grid + du) / grid;
+                    dv = (square / grid + dv) / grid;
                 }
                 Ray ray = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
                 ray.time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;

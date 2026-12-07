@@ -465,8 +465,10 @@ Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j, Rng& rng) {
     rng = Rng{view.sample, std::uint64_t{j} * view.width + i};
     float du = random_float(rng), dv = random_float(rng);
     if (view.sample < view.grid * view.grid) {
-        du = (static_cast<float>(view.sample % view.grid) + du) / static_cast<float>(view.grid);
-        dv = (static_cast<float>(view.sample / view.grid) + dv) / static_cast<float>(view.grid);
+        // The squares of the grid are taken in an order that jumps all over the pixel.
+        const std::uint32_t square = view.sample * 7919u % (view.grid * view.grid);
+        du = (static_cast<float>(square % view.grid) + du) / static_cast<float>(view.grid);
+        dv = (static_cast<float>(square / view.grid) + dv) / static_cast<float>(view.grid);
     }
     const F3 target = F3(view.pixel00) + (static_cast<float>(i) + du) * F3(view.pixel_du) +
                       (static_cast<float>(j) + dv) * F3(view.pixel_dv);

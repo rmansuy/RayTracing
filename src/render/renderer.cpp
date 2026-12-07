@@ -46,8 +46,11 @@ RenderResult render_image(const World& world, const Camera& camera, int width, i
                     Rng rng{static_cast<std::uint64_t>(s), static_cast<std::uint64_t>(j) * width + i};
                     double du = random_double(rng), dv = random_double(rng);
                     if (s < grid * grid) {
-                        du = (s % grid + du) / grid;
-                        dv = (s / grid + dv) / grid;
+                        // The squares of the grid are taken in an order that jumps all over
+                        // the pixel: any run of samples covers the whole of it.
+                        const int square = static_cast<int>(s * 7919LL % (grid * grid));
+                        du = (square % grid + du) / grid;
+                        dv = (square / grid + dv) / grid;
                     }
                     Ray ray = camera.ray(i, j, du, dv, 0.0, rng);
                     // Each sample is taken at its own moment of the exposure, spread evenly.
