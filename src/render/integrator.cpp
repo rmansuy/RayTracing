@@ -32,7 +32,8 @@ static Scatter trace_clear(const World& world, const Ray& r, const Path& path, R
 }
 
 // A point of the fog chosen near a lamp, and the light it would scatter back along the
-// ray if nothing stood between it and the lamp (see fog_glow).
+// ray if nothing stood between it and the lamp (see fog_glow). `where`, from 0 to 1,
+// says how far along the ray the point lies, as seen from the lamp.
 struct FogAim {
     Point3 p;
     Vec3 towards;      // unit vector from p to the lamp
@@ -41,7 +42,7 @@ struct FogAim {
     bool lit = false;
 };
 
-static FogAim aim_fog(const World& world, const Lamp& lamp, const Ray& r, const Vec3& dir, double length, Rng& rng) {
+static FogAim aim_fog(const World& world, const Lamp& lamp, const Ray& r, const Vec3& dir, double length, double where) {
     const Fog& fog = world.fog;
     FogAim a;
     const Point3 center = lamp.position + r.time * lamp.shift;
@@ -49,7 +50,7 @@ static FogAim aim_fog(const World& world, const Lamp& lamp, const Ray& r, const 
     const double away = std::max((r.origin + along * dir - center).length(), lamp.radius);
     const double a0 = std::atan2(-along, away), a1 = std::atan2(length - along, away);
     if (a1 - a0 < 1e-9) return a;
-    const double t = along + away * std::tan(a0 + (a1 - a0) * random_double(rng));
+    const double t = along + away * std::tan(a0 + (a1 - a0) * where);
     a.p = r.origin + t * dir;
     const Vec3 to_lamp = center - a.p;
     a.d = to_lamp.length();
@@ -66,9 +67,9 @@ static FogAim aim_fog(const World& world, const Lamp& lamp, const Ray& r, const 
 
 // Light scattered towards the ray's origin by the fog lying over its first `distance`
 // meters. Lamps: one point per lamp, chosen near the lamp (equiangular sampling),
-// which keeps the halos smooth; with more lamps than `lamp_rays`, the lamps get their
-// shadow ray by chance, as on the surfaces (see each_light). Sun: one point chosen
-// evenly along the ray.
+// which keeps the halos smooth, from one random number for all the lamps; with more
+// lamps than `lamp_rays`, the lamps get their shadow ray by chance, as on the surfaces
+// (see each_light). Sun: one point chosen evenly along the ray.
 static Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double distance, bool with_lights, Rng& rng) {
     const Fog& fog = world.fog;
     const double length = std::min(distance, fog.range);
@@ -79,16 +80,16 @@ static Color fog_glow(const World& world, const Ray& r, const Vec3& dir, double 
 
     const int rays = world.settings.lamp_rays;
     const bool choose = rays > 0 && world.lamps.size() > static_cast<std::size_t>(rays);
-    Rng again = rng;
+    const double where = world.lamps.empty() ? 0.0 : random_double(rng);
     double total = 0;
     if (choose) {
         for (const Lamp& lamp : world.lamps) {
-            const FogAim a = aim_fog(world, lamp, r, dir, length, rng);
+            const FogAim a = aim_fog(world, lamp, r, dir, length, where);
             if (a.lit) total += a.share * brightest(lamp.power);
         }
     }
     for (const Lamp& lamp : world.lamps) {
-        const FogAim a = aim_fog(world, lamp, r, dir, length, choose ? again : rng);
+        const FogAim a = aim_fog(world, lamp, r, dir, length, where);
         if (!a.lit) continue;
         double share = a.share;
         if (choose) {

@@ -29,7 +29,7 @@ Requirements: `clang++` with C++20 support (Xcode Command Line Tools on macOS) a
 make run
 ```
 
-This compiles the program and writes `render.ppm` (1280×720, about 2.5 minutes on a 10-core Mac). To get a PNG on macOS:
+This compiles the program and writes `render.ppm` (1280×720, a little over 2 minutes on a 10-core Mac). To get a PNG on macOS:
 
 ```bash
 sips -s format png render.ppm --out render.png
@@ -82,7 +82,7 @@ To print the value of a formula written with the names defined in the scene:
 - **Geometry**: planes, boxes, ellipsoids, tori, cylinders and parametric surfaces (x, y, z as formulas of u, v), all turned into triangles. A bounding volume hierarchy (BVH, built with the surface area heuristic) keeps intersection tests fast with more than a million triangles.
 - **Materials**: matte, metal, solid glass, thin glass, varnished paint (with metallic flakes), emissive. Reflections go from mirror-sharp to frosted with one `roughness` setting (GGX microfacets), which also draws the glints of the lamps on a wet road. Any material can have a colour texture and a surface relief (*bump*) given by formulas. Photo textures (PNG files, read by a decoder written for the project) can be laid on any material or used inside the formulas.
 - **Regions**: a formula changes the material of part of an object or cuts a hole in it (windows, air intakes, road markings, puddles, helmet visor).
-- **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces. With many lamps, `lamp_rays` in `[lighting]` sends shadow rays to only a few of them from each point, on average: the lamps that matter most there always get one, the others by chance, and count for more when they do, so that the light stays right on average (the night scene: 4 rays instead of 30, a third less time for the same grain).
+- **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces. With many lamps, `lamp_rays` in `[lighting]` sends shadow rays to only a few of them from each point, on average: the lamps that matter most there always get one, the others by chance, and count for more when they do, so that the light stays right on average (the night scene: 4 rays instead of 30, a third less time for the same grain). From a given point, every lamp is aimed at the same place of its ball, drawn once: the soft shadows stay as smooth, with far fewer random numbers, which are costly on a graphics processor.
 - **Fog**: light is attenuated along every ray, with a density that can decrease with altitude; the fog scatters the light of the lamps (halos, light cones), of the moon and of the sky.
 - **Camera**: depth of field and motion blur: objects can slide (`shift`) or spin (`spin`) during the exposure.
 - **Image**: edge-preserving denoiser, exposure, bloom around bright lights, diffraction star rays, "HDR photo" look (local contrast, saturation), film-like tone curve.

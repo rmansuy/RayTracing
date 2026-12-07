@@ -327,9 +327,8 @@ struct Aim {
     bool lit = false;
 };
 
-Aim aim(const Spot& s, const Lamp& lamp, float gain, Rng& rng) {
+Aim aim(const Spot& s, const Lamp& lamp, float gain, const F3& ball) {
     Aim a;
-    const F3 ball = random_in_ball(rng);
     const F3 to_lamp = F3(lamp.position) + s.ray.time * F3(lamp.shift) + lamp.radius * ball - s.above;
     a.distance = std::sqrt(dot(to_lamp, to_lamp));
     if (a.distance < 1e-6f) return a;
@@ -364,18 +363,20 @@ Received each_light(const Spot& s, float gain, float width2, Rng& rng) {
     // With more lamps than lamp_rays, they get their shadow ray by chance (as each_light).
     const std::uint32_t rays = tables.tracing.lamp_rays;
     const bool choose = rays > 0 && l.lamp_count > rays;
-    Rng again = rng;
+    // One random point of the unit ball serves all the lamps.
+    F3 ball{0, 0, 0};
+    if (l.lamp_count > 0) ball = random_in_ball(rng);
     float total = 0;
     if (choose) {
         for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
             const Lamp& lamp = tables.lamps[k];
-            const Aim a = aim(s, lamp, gain, rng);
+            const Aim a = aim(s, lamp, gain, ball);
             if (a.lit) total += weigh(s, gain, width2, a.towards, a.facing) * a.share * brightest(F3(lamp.power));
         }
     }
     for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
         const Lamp& lamp = tables.lamps[k];
-        const Aim a = aim(s, lamp, gain, choose ? again : rng);
+        const Aim a = aim(s, lamp, gain, ball);
         if (!a.lit) continue;
         const F3 power(lamp.power);
         float share = a.share;
@@ -548,7 +549,7 @@ struct FogAim {
     bool lit = false;
 };
 
-FogAim aim_fog(const Tables& tables, const Lamp& lamp, const Ray& ray, const F3& dir, float length, Rng& rng) {
+FogAim aim_fog(const Tables& tables, const Lamp& lamp, const Ray& ray, const F3& dir, float length, float where) {
     const Lighting& l = tables.lighting;
     const F3 origin(ray.origin);
     FogAim a;
@@ -558,7 +559,7 @@ FogAim aim_fog(const Tables& tables, const Lamp& lamp, const Ray& ray, const F3&
     const float away = std::max(std::sqrt(dot(off, off)), lamp.radius);
     const float a0 = std::atan2(-along, away), a1 = std::atan2(length - along, away);
     if (a1 - a0 < 1e-9f) return a;
-    const float t = along + away * std::tan(a0 + (a1 - a0) * random_float(rng));
+    const float t = along + away * std::tan(a0 + (a1 - a0) * where);
     a.p = origin + t * dir;
     const F3 to_lamp = center - a.p;
     a.d = std::sqrt(dot(to_lamp, to_lamp));
@@ -583,17 +584,18 @@ F3 fog_glow(const Tables& tables, const Ray& ray, const F3& dir, float distance,
 
     const std::uint32_t rays = tables.tracing.lamp_rays;
     const bool choose = rays > 0 && l.lamp_count > rays;
-    Rng again = rng;
+    // One random number places the point of every lamp.
+    const float where = l.lamp_count > 0 ? random_float(rng) : 0.0f;
     float total = 0;
     if (choose) {
         for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
-            const FogAim a = aim_fog(tables, tables.lamps[k], ray, dir, length, rng);
+            const FogAim a = aim_fog(tables, tables.lamps[k], ray, dir, length, where);
             if (a.lit) total += a.share * brightest(F3(tables.lamps[k].power));
         }
     }
     for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
         const Lamp& lamp = tables.lamps[k];
-        const FogAim a = aim_fog(tables, lamp, ray, dir, length, choose ? again : rng);
+        const FogAim a = aim_fog(tables, lamp, ray, dir, length, where);
         if (!a.lit) continue;
         const F3 power(lamp.power);
         float share = a.share;

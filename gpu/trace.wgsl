@@ -405,12 +405,8 @@ fn weigh(s: Spot, gain: f32, width2: f32, towards: vec3f, facing: f32) -> f32 {
     return sent;
 }
 
-// A random point of the lamp k seen from the surface (as gpu::aim).
-struct Aim { towards: vec3f, facing: f32, distance: f32, share: f32, lit: bool }
-
-fn aim(s: Spot, k: u32, gain: f32, rng: ptr<function, Rng>) -> Aim {
-    let lamp = lamps[k];
-    var a = Aim(vec3f(0.0), 0.0, 0.0, 0.0, false);
+// A random point of the unit ball.
+fn random_in_ball(rng: ptr<function, Rng>) -> vec3f {
     var ball: vec3f;
     loop {
         let bx = 2.0 * random_float(rng) - 1.0;
@@ -419,6 +415,15 @@ fn aim(s: Spot, k: u32, gain: f32, rng: ptr<function, Rng>) -> Aim {
         ball = vec3f(bx, by, bz);
         if (dot(ball, ball) < 1.0) { break; }
     }
+    return ball;
+}
+
+// The point of the lamp k that lies at `ball` in its ball, seen from the surface (as gpu::aim).
+struct Aim { towards: vec3f, facing: f32, distance: f32, share: f32, lit: bool }
+
+fn aim(s: Spot, k: u32, gain: f32, ball: vec3f) -> Aim {
+    let lamp = lamps[k];
+    var a = Aim(vec3f(0.0), 0.0, 0.0, 0.0, false);
     let to_lamp = lamp.position + s.time * lamp.shift + lamp.radius * ball - s.above;
     a.distance = sqrt(dot(to_lamp, to_lamp));
     if (a.distance < 1e-6) { return a; }
@@ -459,17 +464,19 @@ fn each_light(s: Spot, gain: f32, width2: f32, rng: ptr<function, Rng>) -> Recei
     // they get their shadow ray by chance (as each_light of the engine).
     let rays = tracing.lamp_rays;
     let choose = rays > 0u && lighting.lamp_count > rays;
-    var again = *rng;
+    // One random point of the unit ball serves all the lamps: random numbers are what
+    // costs most here.
+    var ball = vec3f(0.0);
+    if (lighting.lamp_count > 0u) { ball = random_in_ball(rng); }
     var total = 0.0;
     if (choose) {
         for (var k = 0u; k < lighting.lamp_count; k++) {
-            let a = aim(s, k, gain, rng);
+            let a = aim(s, k, gain, ball);
             if (a.lit) { total += weigh(s, gain, width2, a.towards, a.facing) * a.share * brightest(lamps[k].power); }
         }
     }
     for (var k = 0u; k < lighting.lamp_count; k++) {
-        var a: Aim;
-        if (choose) { a = aim(s, k, gain, &again); } else { a = aim(s, k, gain, rng); }
+        let a = aim(s, k, gain, ball);
         if (!a.lit) { continue; }
         var share = a.share;
         if (choose) {
@@ -622,7 +629,7 @@ fn trace_clear(ray: Ray, place: Place, look: bool, rng: ptr<function, Rng>) -> F
 // the ray if nothing stood between it and the lamp (as gpu::aim_fog).
 struct FogAim { p: vec3f, towards: vec3f, d: f32, share: f32, lit: bool }
 
-fn aim_fog(k: u32, ray: Ray, dir: vec3f, length: f32, rng: ptr<function, Rng>) -> FogAim {
+fn aim_fog(k: u32, ray: Ray, dir: vec3f, length: f32, along_ray: f32) -> FogAim {
     let lamp = lamps[k];
     var a = FogAim(vec3f(0.0), vec3f(0.0), 0.0, 0.0, false);
     let center = lamp.position + ray.time * lamp.shift;
@@ -632,7 +639,7 @@ fn aim_fog(k: u32, ray: Ray, dir: vec3f, length: f32, rng: ptr<function, Rng>) -
     let a0 = atan2(-along, away);
     let a1 = atan2(length - along, away);
     if (a1 - a0 < 1e-9) { return a; }
-    let t = along + away * tan(a0 + (a1 - a0) * random_float(rng));
+    let t = along + away * tan(a0 + (a1 - a0) * along_ray);
     a.p = ray.origin + t * dir;
     let to_lamp = center - a.p;
     a.d = sqrt(dot(to_lamp, to_lamp));
@@ -659,17 +666,18 @@ fn fog_glow(ray: Ray, dir: vec3f, distance: f32, with_lights: bool, rng: ptr<fun
 
     let rays = tracing.lamp_rays;
     let choose = rays > 0u && lighting.lamp_count > rays;
-    var again = *rng;
+    // One random number places the point of every lamp.
+    var along_ray = 0.0;
+    if (lighting.lamp_count > 0u) { along_ray = random_float(rng); }
     var total = 0.0;
     if (choose) {
         for (var k = 0u; k < lighting.lamp_count; k++) {
-            let a = aim_fog(k, ray, dir, length, rng);
+            let a = aim_fog(k, ray, dir, length, along_ray);
             if (a.lit) { total += a.share * brightest(lamps[k].power); }
         }
     }
     for (var k = 0u; k < lighting.lamp_count; k++) {
-        var a: FogAim;
-        if (choose) { a = aim_fog(k, ray, dir, length, &again); } else { a = aim_fog(k, ray, dir, length, rng); }
+        let a = aim_fog(k, ray, dir, length, along_ray);
         if (!a.lit) { continue; }
         var share = a.share;
         if (choose) {

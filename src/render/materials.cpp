@@ -71,8 +71,9 @@ Vec3 flake_normal(const Material& m, const Point3& p, const Vec3& n) {
     return unit_vector(n + m.flake_spread * Vec3{random(101), random(2003), random(30011)});
 }
 
-// A random point of a lamp seen from the surface: is it worth a shadow ray, and how much
-// of its light would arrive without shadow or fog.
+// A point of a lamp seen from the surface: is it worth a shadow ray, and how much of its
+// light would arrive without shadow or fog. `ball` is where the point lies in the lamp's
+// ball (a point of the unit ball).
 struct Aim {
     Vec3 towards;      // unit vector to the point
     double facing = 0; // cosine of its angle with the normal
@@ -81,9 +82,9 @@ struct Aim {
     bool lit = false;
 };
 
-Aim aim(const Surface& s, const Lamp& lamp, double gain, Rng& rng) {
+Aim aim(const Surface& s, const Lamp& lamp, double gain, const Vec3& ball) {
     Aim a;
-    const Point3 target = lamp.position + s.ray.time * lamp.shift + lamp.radius * random_in_unit_sphere(rng);
+    const Point3 target = lamp.position + s.ray.time * lamp.shift + lamp.radius * ball;
     const Vec3 to_lamp = target - s.above;
     a.distance = to_lamp.length();
     if (a.distance < 1e-6) return a;
@@ -126,20 +127,22 @@ void each_light(const Surface& s, double gain, Weigh&& weigh, Use&& use) {
         if (brightest(sun) > 0) use(world.sun.direction, facing_sun, sun);
     }
 
-    // To choose, all the lamps are aimed at first, to know what they would bring in all;
-    // then aimed at again at the same points (`again` replays the same random numbers).
+    if (world.lamps.empty()) return;
+    // Every lamp is aimed at the same place of its ball: one random point serves them all
+    // (random numbers are what costs most here on a graphics processor). To choose, all
+    // the lamps are aimed at first, to know what they would bring in all.
+    const Vec3 ball = random_in_unit_sphere(s.rng);
     const int rays = world.settings.lamp_rays;
     const bool choose = rays > 0 && world.lamps.size() > static_cast<std::size_t>(rays);
-    Rng again = s.rng;
     double total = 0;
     if (choose) {
         for (const Lamp& lamp : world.lamps) {
-            const Aim a = aim(s, lamp, gain, s.rng);
+            const Aim a = aim(s, lamp, gain, ball);
             if (a.lit) total += weigh(a.towards, a.facing) * a.share * brightest(lamp.power);
         }
     }
     for (const Lamp& lamp : world.lamps) {
-        const Aim a = aim(s, lamp, gain, choose ? again : s.rng);
+        const Aim a = aim(s, lamp, gain, ball);
         if (!a.lit) continue;
         double share = a.share;
         if (choose) {
