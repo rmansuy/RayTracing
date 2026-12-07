@@ -18,6 +18,14 @@ public:
 
     Color at(const Vec3& direction) const;
 
+    // What the sky is made of, for those who compute it themselves: the photo (width 0 if
+    // there is none) with its angle, strength and ceiling, or the formula of the color.
+    const HdrImage& image() const { return image_; }
+    const expr::Procedure& formula() const { return color_; }
+    double rotation() const { return rotation_; }
+    double strength() const { return strength_; }
+    double limit() const { return limit_; }
+
 private:
     // The photo is a panorama: its width covers a full turn, its height goes from
     // straight up (top row) to straight down. Its left edge is at the angle

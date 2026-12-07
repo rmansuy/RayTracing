@@ -65,8 +65,8 @@ std::string builtin(std::uint32_t id, const std::string& a, const std::string& b
 std::string function(const Tables& tables, std::uint32_t index) {
     using expr::Op;
     const Program& p = tables.programs[index];
-    std::string out = "fn formula_" + std::to_string(index) + "(p: vec3f) -> vec2f {\n";
-    const std::uint32_t slots = std::max({p.slots, p.results + 2, 3u});
+    std::string out = "fn formula_" + std::to_string(index) + "(p: vec3f) -> vec3f {\n";
+    const std::uint32_t slots = std::max({p.slots, p.results + 3, 3u});
     std::vector<bool> written(slots, false);
     for (std::uint32_t k = 0; k < slots; ++k) {
         out += "    var s" + std::to_string(k) + " = " + (k == 0 ? "p.x" : k == 1 ? "p.y" : k == 2 ? "p.z" : "0.0") + ";\n";
@@ -151,7 +151,7 @@ std::string function(const Tables& tables, std::uint32_t index) {
             default: throw std::runtime_error("formula: unknown instruction");
         }
     }
-    out += "    return vec2f(" + slot(p.results) + ", " + slot(p.results + 1) + ");\n}\n\n";
+    out += "    return vec3f(" + slot(p.results) + ", " + slot(p.results + 1) + ", " + slot(p.results + 2) + ");\n}\n\n";
     return out;
 }
 
@@ -160,11 +160,11 @@ std::string function(const Tables& tables, std::uint32_t index) {
 std::string formulas_to_wgsl(const Tables& tables) {
     std::string out = "// The formulas of the scene, translated when it was loaded (src/gpu/formula_wgsl.cpp).\n\n";
     for (std::uint32_t i = 0; i < tables.programs.size(); ++i) out += function(tables, i);
-    out += "// Value of a formula at the point p, and the one after it for the formulas that give two.\n"
-           "fn formula(program: u32, p: vec3f) -> vec2f {\n    switch program {\n";
+    out += "// The values of a formula at the point p (those it does not give are 0 or mean nothing).\n"
+           "fn formula(program: u32, p: vec3f) -> vec3f {\n    switch program {\n";
     for (std::uint32_t i = 0; i < tables.programs.size(); ++i)
         out += "        case " + std::to_string(i) + "u { return formula_" + std::to_string(i) + "(p); }\n";
-    out += "        default { return vec2f(0.0); }\n    }\n}\n";
+    out += "        default { return vec3f(0.0); }\n    }\n}\n";
     return out;
 }
 

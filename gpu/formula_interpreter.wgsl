@@ -95,13 +95,14 @@ fn run_program(program: u32, scratch: ptr<function, Scratch>) {
     }
 }
 
-// Value of a formula at the point p, and the one after it for the formulas that give two.
-fn formula(program: u32, p: vec3f) -> vec2f {
+// The values of a formula at the point p (those it does not give are 0 or mean nothing).
+fn formula(program: u32, p: vec3f) -> vec3f {
     var scratch: Scratch;
     scratch.slots[0] = p.x;
     scratch.slots[1] = p.y;
     scratch.slots[2] = p.z;
     run_program(program, &scratch);
     let results = programs[program].results;
-    return vec2f(scratch.slots[results], scratch.slots[min(results + 1u, u32(MAX_SLOTS - 1))]);
+    let last = u32(MAX_SLOTS - 1);
+    return vec3f(scratch.slots[results], scratch.slots[min(results + 1u, last)], scratch.slots[min(results + 2u, last)]);
 }

@@ -16,6 +16,7 @@
 #include "geometry/objects.h"
 #include "gpu/formula_wgsl.h"
 #include "gpu/tables.h"
+#include "gpu/tracer.h"
 #include "helpers.h"
 #include "render/camera.h"
 #include "render/integrator.h"
@@ -324,9 +325,59 @@ TEST_CASE("The surface found by walking the tables is the one of the engine", "[
     CHECK(differ < count / 200);
 }
 
-TEST_CASE("The direct light found by walking the tables is the light of the engine", "[gpu][light]") {
-    // Matte surfaces only and no bounces: the engine then sees nothing but the light of
-    // the sun and of the lamps, with their shadows. Above, out of sight, a tinted pane.
+namespace {
+
+// Renders the scene twice, sample by sample: with the tracer of the engine and with the
+// one that walks the tables. Returns the share of the samples that differ; `ratio`
+// receives the light of the second over the light of the first, per color.
+double compare_tracers(const std::string& scene, int width, int height, int samples, Color& ratio, int& lit) {
+    const Config config = load_text(scene);
+    std::size_t triangles = 0;
+    const World world = build_world(config, triangles);
+    const Camera camera(config.get("camera"), width, height);
+    const gpu::Tables tables = gpu::flatten(world);
+    REQUIRE(tables.lighting.part_count == tables.parts.size());
+    gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
+
+    int differ = 0;
+    lit = 0;
+    const std::uint32_t grid = static_cast<std::uint32_t>(std::sqrt(static_cast<double>(samples)));
+    Color engine_sum{0, 0, 0}, tables_sum{0, 0, 0};
+    for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(samples); ++s) {
+        view.sample = s;
+        for (std::uint32_t j = 0; j < static_cast<std::uint32_t>(height); ++j) {
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); ++i) {
+                // What the renderer does for this sample of this pixel.
+                Rng rng{s, std::uint64_t{j} * width + i};
+                double du = random_double(rng), dv = random_double(rng);
+                if (s < grid * grid) {
+                    du = (s % grid + du) / grid;
+                    dv = (s / grid + dv) / grid;
+                }
+                Ray ray = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
+                ray.time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;
+                const Color expected = trace(world, ray, Path{}, rng);
+
+                Rng flat_rng{0};
+                const gpu::Ray flat = gpu::camera_ray(view, i, j, flat_rng);
+                const gpu::Light found = gpu::trace(tables, flat, flat_rng);
+                const Color got{found.color[0], found.color[1], found.color[2]};
+                engine_sum += expected;
+                tables_sum += got;
+                if (brightest(expected) > 0.01) ++lit;
+                if ((got - expected).length() > 0.002 + 0.01 * expected.length()) ++differ;
+            }
+        }
+    }
+    ratio = {tables_sum.x / engine_sum.x, tables_sum.y / engine_sum.y, tables_sum.z / engine_sum.z};
+    return static_cast<double>(differ) / (width * height * samples);
+}
+
+}  // namespace
+
+TEST_CASE("The tracer on the tables finds the direct light of the engine", "[gpu][light]") {
+    // Matte surfaces only and no bounces: nothing but the light of the sun and of the
+    // lamps, with their shadows. Above, out of sight, a tinted pane.
     const std::string scene =
         "[render]\nmax_depth = 8\nepsilon = 0.0001\n"
         "[camera]\nlook_from = 0 1.5 6\nlook_at = 0 0 0\nup = 0 1 0\nfov = 40\naperture = 0.05\nfocus_distance = 6\n"
@@ -350,46 +401,53 @@ TEST_CASE("The direct light found by walking the tables is the light of the engi
         "color = 0.6 0.8 1\nradius = 0.1\ncut_above = -20\ncut_softness = 4\n"
         "[light bulb]\nposition = -2.5 1.5 2.5\nintensity = 6\ncolor = 1 1 0.8\nradius = 0.05\nmotion = drift\n"
         "[motion drift]\nshift = 0 0.3 0\n";
-    const int width = 96, height = 64, samples = 4;
-    const Config config = load_text(scene);
-    std::size_t triangles = 0;
-    const World world = build_world(config, triangles);
-    const Camera camera(config.get("camera"), width, height);
-    const gpu::Tables tables = gpu::flatten(world);
-    REQUIRE(tables.lamps.size() == 2);
-    REQUIRE(tables.lighting.part_count == tables.parts.size());
-    gpu::View view = gpu::make_view(camera, width, height, samples, world.settings.epsilon);
+    Color ratio;
+    int lit = 0;
+    const double differ = compare_tracers(scene, 96, 64, 4, ratio, lit);
+    CHECK(lit > 96 * 64 * 4 / 3);
+    CHECK(differ < 0.005);  // edges of the objects and of the shadows
+    for (int k = 0; k < 3; ++k) CHECK_THAT(ratio[k], WithinAbs(1, 0.002));
+}
 
-    int lit = 0, differ = 0, glowing = 0;
-    Color engine_sum{0, 0, 0}, tables_sum{0, 0, 0};
-    for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(samples); ++s) {
-        view.sample = s;
-        for (std::uint32_t j = 0; j < static_cast<std::uint32_t>(height); ++j) {
-            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(width); ++i) {
-                // What the renderer does for this sample of this pixel.
-                Rng rng{s, std::uint64_t{j} * width + i};
-                const double du = (s % 2 + random_double(rng)) / 2, dv = (s / 2 + random_double(rng)) / 2;
-                Ray ray = camera.ray(static_cast<int>(i), static_cast<int>(j), du, dv, 0.0, rng);
-                ray.time = (s * 7919LL % samples + random_double(rng)) / samples - 0.5;
-                const Color expected = trace(world, ray, Path{}, rng);
-
-                Rng flat_rng{0};
-                const gpu::Ray flat = gpu::camera_ray(view, i, j, flat_rng);
-                const gpu::Light found = gpu::direct_light(tables, flat, flat_rng);
-                const Color got{found.color[0], found.color[1], found.color[2]};
-                engine_sum += expected;
-                tables_sum += got;
-                if (brightest(expected) > 0.01) ++lit;
-                if (expected.x == 3 && expected.y == 2) ++glowing;
-                if ((got - expected).length() > 0.002 + 0.01 * expected.length()) ++differ;
-            }
-        }
-    }
-    const int rays = width * height * samples;
-    CHECK(lit > rays / 3);
-    CHECK(glowing > 20);
-    CHECK(differ < rays / 100);  // edges of the objects and of the shadows
-    for (int k = 0; k < 3; ++k) CHECK_THAT(tables_sum[k] / engine_sum[k], WithinAbs(1, 0.005));
+TEST_CASE("The tracer on the tables follows reflections, glass, bounces and fog as the engine", "[gpu][light]") {
+    // Every kind of material, a computed sky with a visible sun, light bouncing between
+    // matte surfaces, fog lit by the lamps.
+    const std::string scene =
+        "[render]\nmax_depth = 8\nepsilon = 0.0001\n"
+        "[camera]\nlook_from = 0 1.5 6\nlook_at = 0 0 0\nup = 0 1 0\nfov = 40\naperture = 0.05\nfocus_distance = 6\n"
+        "[sky]\nred = 0.2 + 0.3 * max(y, 0)\ngreen = 0.3 + 0.2 * max(y, 0)\nblue = 0.5 + 0.4 * smoothstep(-0.2, 0.6, y)\n"
+        "sun_direction = 0.3 1 0.4\nsun_color = 1 0.9 0.8\nsun_glow = 5\nsun_size = 400\n"
+        "[lighting]\nsun = 2\nsun_softness = 1.5\nbounces = 2\nbounce_limit = 3\n"
+        "[fog]\ndensity = 0.03\nheight = 3\ncolor = 0.8 0.85 0.9\nanisotropy = 0.6\nrange = 60\n"
+        "[material white]\ntype = diffuse\ncolor = 0.8 0.8 0.8\n"
+        "[material car]\ntype = paint\ncolor = 0.6 0.1 0.1\nshine = 0.06\nfresnel = 0.8\nspecular = 0.4\nflakes = 0.5\n"
+        "[material wet]\ntype = paint\ncolor = 0.3 0.3 0.32\nshine = 0.04\nroughness = 0.3\n"
+        "bump = 0.002 * noise(8 * x, 0.3, 8 * z)\nbump_step = 0.001\n"
+        "[material chrome]\ntype = metal\ncolor = 0.9 0.9 0.85\n"
+        "[material brushed]\ntype = metal\ncolor = 0.8 0.7 0.5\nroughness = 0.4\n"
+        "[material pane]\ntype = thin_glass\ncolor = 0.8 0.9 0.85\n"
+        "[material crystal]\ntype = glass\ncolor = 0.95 0.95 1\nior = 1.5\n"
+        "[material glow]\ntype = light\ncolor = 3 2 1\n"
+        "[motion slide]\nshift = 0.3 0 0\n"
+        "[plane floor]\ny = -1\nhalf_size = 12\nmaterial = wet\n"
+        "[ellipsoid ball]\ncenter = -1.6 0 0\nradii = 1 1 1\nmaterial = car\n"
+        "[ellipsoid mirror]\ncenter = 0.4 -0.4 -1\nradii = 0.6 0.6 0.6\nmaterial = chrome\n"
+        "[ellipsoid marble]\ncenter = 0.3 -0.6 1.6\nradii = 0.4 0.4 0.4\nmaterial = crystal\n"
+        "[box crate]\nmin = 1.2 -1 -0.6\nmax = 2.2 0 0.4\nmaterial = brushed\nmotion = slide\n"
+        "[box window]\nmin = -0.6 -1 2.6\nmax = 1.4 0.4 2.65\nmaterial = pane\n"
+        "[box wall]\nmin = -4 -1 -3\nmax = 4 2 -2.8\nmaterial = white\n"
+        "[ellipsoid bulb]\ncenter = -0.6 -0.8 1.2\nradii = 0.15 0.15 0.15\nmaterial = glow\n"
+        "[light spot]\nposition = 3 2.5 2\ndirection = -1 -1 -0.6\ncone = 25\ncone_softness = 6\nintensity = 30\n"
+        "color = 0.6 0.8 1\nradius = 0.1\n"
+        "[light bulb]\nposition = -2.5 1.5 2.5\nintensity = 6\ncolor = 1 1 0.8\nradius = 0.05\n";
+    Color ratio;
+    int lit = 0;
+    const double differ = compare_tracers(scene, 96, 64, 4, ratio, lit);
+    CHECK(lit > 96 * 64 * 4 * 9 / 10);
+    // More rays in a chain, more chances that a rounding sends one elsewhere: the samples
+    // may differ more often, the light as a whole must not.
+    CHECK(differ < 0.005);
+    for (int k = 0; k < 3; ++k) CHECK_THAT(ratio[k], WithinAbs(1, 0.002));
 }
 
 TEST_CASE("Formulas are written out in the shading language", "[gpu][formula]") {
@@ -405,14 +463,14 @@ TEST_CASE("Formulas are written out in the shading language", "[gpu][formula]") 
     tables.programs = {{0, 12, 3, 5}};
     const std::string text = gpu::formulas_to_wgsl(tables);
     using Catch::Matchers::ContainsSubstring;
-    CHECK_THAT(text, ContainsSubstring("fn formula_0(p: vec3f) -> vec2f {"));
+    CHECK_THAT(text, ContainsSubstring("fn formula_0(p: vec3f) -> vec3f {"));
     CHECK_THAT(text, ContainsSubstring("var s0 = p.x;"));
     CHECK_THAT(text, ContainsSubstring("let t0 = (-2.0);"));
     CHECK_THAT(text, ContainsSubstring("let t2 = (t0 * t1);"));
     CHECK_THAT(text, ContainsSubstring("s3 = t4;"));
     CHECK_THAT(text, ContainsSubstring("let t7 = min(t5, t6);"));
     CHECK_THAT(text, ContainsSubstring("let t9 = truth(t7 < t8);"));
-    CHECK_THAT(text, ContainsSubstring("return vec2f(s3, s4);"));
+    CHECK_THAT(text, ContainsSubstring("return vec3f(s3, s4, s5);"));
     CHECK_THAT(text, ContainsSubstring("case 0u { return formula_0(p); }"));
 
     // A formula that takes more values than it has is refused.

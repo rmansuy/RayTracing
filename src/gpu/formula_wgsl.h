@@ -11,8 +11,8 @@
 namespace gpu {
 
 // For every formula of the tables a function formula_<n>(p), and the function
-// formula(program, p) that picks one by its number. They give the value of the formula at
-// the point p and, for the formulas that give two values, the second one.
+// formula(program, p) that picks one by its number. They give the values of the formula
+// at the point p: up to three (the color of the sky).
 // Throws std::runtime_error on a formula that is not well formed.
 std::string formulas_to_wgsl(const Tables& tables);
 

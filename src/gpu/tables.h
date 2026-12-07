@@ -162,6 +162,22 @@ struct Point2 {
     float x, y;
 };
 
+// The sky and the limits of the tracing (see Sky, Sun, TraceSettings).
+struct Tracing {
+    float fill[3];  // light assumed to come from everywhere once the bounces are used up
+    std::uint32_t max_depth;
+    float sun_color[3];  // the sun as seen in the sky and in the reflections
+    float sun_glow;
+    float sun_size;
+    float min_contribution;
+    float bounce_limit;
+    std::uint32_t bounces;
+    std::uint32_t sky_program;  // formula of the color of the sky, or kNothing: a photo...
+    std::uint32_t sky_first, sky_width, sky_height;  // ...in the table of pixels
+    float sky_rotation, sky_strength, sky_limit;
+    float unused = 0;
+};
+
 struct Tables {
     std::vector<Node> nodes;
     std::vector<Triangle> triangles;
@@ -170,6 +186,7 @@ struct Tables {
     std::vector<Material> materials;
     std::vector<Lamp> lamps;
     Lighting lighting{};
+    Tracing tracing{};
     // Formulas and what they read.
     std::vector<Instr> code;
     std::vector<Program> programs;
@@ -238,7 +255,7 @@ struct Light {
 // The shaders read these tables byte for byte.
 static_assert(sizeof(Node) == 32 && sizeof(Triangle) == 48 && sizeof(Part) == 64 && sizeof(View) == 112 &&
               sizeof(FirstHit) == 24 && sizeof(SurfaceHit) == 64 && sizeof(Light) == 16 && sizeof(Lamp) == 80 &&
-              sizeof(Lighting) == 112 && sizeof(Corners) == 48 &&
+              sizeof(Lighting) == 112 && sizeof(Tracing) == 80 && sizeof(Corners) == 48 &&
               sizeof(Material) == 96 && sizeof(Instr) == 8 && sizeof(Program) == 16 && sizeof(Region) == 8 &&
               sizeof(Surface) == 48 && sizeof(CurveRange) == 8 && sizeof(ImageRange) == 16 && sizeof(Point2) == 8);
 
@@ -254,7 +271,7 @@ Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j);
 Ray camera_ray(const View& view, std::uint32_t i, std::uint32_t j, Rng& rng);
 
 // Runs a formula on its table of values (at least expr::kMaxSlots of them, the first ones
-// holding the parameters), in single precision, exactly as the shader does.
+// holding the parameters), in single precision, exactly as the interpreting shader does.
 void run_program(const Tables& tables, std::uint32_t program, float* slots);
 
 // Material of a surface with regions at the point p, or kNothing for a hole.
@@ -272,9 +289,13 @@ SurfaceHit surface_hit(const Tables& tables, const Ray& ray, float t_min);
 // t_max: nothing behind something opaque, tinted by the glass that is crossed.
 void transmittance(const Tables& tables, const Ray& ray, float t_min, float t_max, float* through);
 
-// Light sent back along the ray by the first surface it meets, lit by the sun and the
-// lamps with their shadows: the matte part of the materials (diffuse, paint), exactly as
-// the engine computes it. Mirrors and glass are left black, the sky too; no bounces yet.
-Light direct_light(const Tables& tables, const Ray& ray, Rng& rng);
+// The three values a formula gives at the point p (0 for those it does not give).
+void formula_at(const Tables& tables, std::uint32_t program, const float* p, float* values);
+
+// Color of the endlessly repeated picture at (u, v) (as Picture::at).
+void picture_color(const Tables& tables, std::uint32_t image, float u, float v, float* rgb);
+
+// The scrambled number of a small cube of space (expr::lattice_hash).
+std::uint32_t lattice(std::int32_t x, std::int32_t y, std::int32_t z);
 
 }  // namespace gpu

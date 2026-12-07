@@ -17,7 +17,7 @@ DEBUG_OBJS   := $(call engine_objects,$(DEBUG_DIR)) $(DEBUG_DIR)/main.o
 RELEASE_FLAGS := $(WARNINGS) -O2 $(CXXFLAGS)
 DEBUG_FLAGS   := $(WARNINGS) -g -O0 -fsanitize=address,undefined $(CXXFLAGS)
 
-.PHONY: all release debug run clean test test-asan coverage gpu-deps gpu-probe gpu-hits gpu-light
+.PHONY: all release debug run clean test test-asan coverage gpu-deps gpu-probe gpu-hits gpu-render
 
 all: release
 
@@ -137,10 +137,10 @@ $(BUILD)/gpu_probe: gpu/gpu_probe.cpp gpu/device.h src/core/sampling.h $(WGPU_DI
 gpu-hits: $(BUILD)/gpu_hits
 	./$(BUILD)/gpu_hits data/scene.txt gpu_hits.ppm
 
-# The night scene lit by its lamps (matte surfaces, shadows; no reflections yet), on the
-# graphics processor; writes gpu_light.ppm.
-gpu-light: $(BUILD)/gpu_light
-	./$(BUILD)/gpu_light data/scene.txt gpu_light.ppm
+# The renderer on the graphics processor: the night scene, with its first samples
+# compared with the processor's; writes gpu_render.ppm.
+gpu-render: $(BUILD)/gpu_render
+	./$(BUILD)/gpu_render data/scene.txt gpu_render.ppm
 
 $(BUILD)/gpu_%: gpu/gpu_%.cpp gpu/device.h gpu/scene_buffers.h $(call engine_objects,$(RELEASE_DIR)) $(WGPU_DIR)/lib/libwgpu_native.a
 	@mkdir -p $(BUILD)

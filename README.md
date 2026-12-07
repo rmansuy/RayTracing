@@ -162,9 +162,11 @@ Nothing above needs it. The GPU programs use the [wgpu-native](https://github.co
 | `make gpu-deps` | downloads the ready-made library for this machine into `third_party/wgpu` (about 14 MB) |
 | `make gpu-probe` | finds the graphics processor and checks a first computation on it: the random numbers of the renderer, compared with the processor's |
 | `make gpu-hits` | the graphics processor makes the camera rays of the night scene, finds the first triangle each one meets, runs the formulas of the regions there (holes, material) and works out the surface (smoothed normal, relief of the material); the result is compared with the processor's and drawn in `gpu_hits.ppm` (plain color of the materials) |
-| `make gpu-light` | first lit picture, `gpu_light.ppm`: the same, plus the light the sun and the lamps send on the matte surfaces, with their shadows, colors, textures and highlights. No reflections, glass, sky, bounces or glow of the fog yet. The first samples are compared with the processor's |
+| `make gpu-render` | the picture of the scene, `gpu_render.ppm`, traced on the graphics processor: the whole tracer (direct light and shadows, paint, metal and glass, sky, bounces of light, fog and its glow), with the samples per pixel of the scene file. The first samples are compared, one by one, with the same tracer running on the processor. Not there yet: grain removal, and the samples added where the picture is noisy |
 
 How it is laid out: `src/gpu/` turns the scene into tables of plain numbers and walks them on the processor (no library needed, covered by the unit tests); `gpu/` holds the shaders (`.wgsl`) and the programs that run them, each shader following the processor's walk step by step so that the two can be compared ray by ray. The formulas of the scene file are translated into the shading language when the scene is loaded (`src/gpu/formula_wgsl`): run one instruction at a time, as the processor does, they made the graphics processor about six times slower (`GPU_INTERPRET=1` brings that back, to check one against the other).
+
+The graphics processor computes in single precision, the engine in double. The pictures match, except where a formula of the scene needs more digits than single precision has: `sin(n) * 43758.5453`, the usual trick to draw a random number, gives another draw there (in the night scene, other windows of the depot are lit).
 
 ## Code layout
 
