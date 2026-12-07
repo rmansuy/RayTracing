@@ -53,6 +53,19 @@ fn corner(i: vec3i, p: vec3f, d: vec3i) -> f32 {
     return lattice_gradient(lattice_hash(c.x, c.y, c.z), q.x, q.y, q.z);
 }
 
+// A random number in 0..1 for the whole numbers n and seed (as expr::random_of).
+fn mix_bits(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+fn random_of(n: f32, seed: f32) -> f32 {
+    if (!(abs(n) < 1e9 && abs(seed) < 1e9)) { return 0.0; }
+    let whole = bitcast<u32>(i32(floor(n)));
+    let salt = bitcast<u32>(i32(floor(seed)));
+    return f32(mix_bits(whole ^ mix_bits(salt + 0x9e3779b9u)) >> 8u) * (1.0 / 16777216.0);
+}
+
 fn noise3(x: f32, y: f32, z: f32) -> f32 {
     if (!(abs(x) < 1e9 && abs(y) < 1e9 && abs(z) < 1e9)) { return 0.0; }
     let f = floor(vec3f(x, y, z));

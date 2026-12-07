@@ -8,7 +8,7 @@ const MAX_SLOTS = 256;
 // How many values each builtin takes, in the order of expr::BuiltinId.
 fn builtin_args(id: u32) -> i32 {
     switch id {
-        case 3u, 12u, 13u, 14u, 15u, 21u, 25u { return 2; }
+        case 3u, 12u, 13u, 14u, 15u, 21u, 25u, 29u { return 2; }
         case 16u, 22u, 23u, 24u, 27u, 28u { return 3; }
         default { return 1; }
     }
@@ -45,6 +45,7 @@ fn call_builtin(id: u32, a: f32, b: f32, c: f32) -> f32 {
         case 26u { return a * 0.017453292519943295; }
         case 27u { return noise3(a, b, c); }
         case 28u { return fbm3(a, b, c); }
+        case 29u { return random_of(a, b); }
         default { return 0.0; }
     }
 }

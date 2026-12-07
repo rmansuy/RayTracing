@@ -31,6 +31,7 @@
 #                mix(a,b,t) if(test, if_true, if_false) mod(a,b) rad(degrees)
 #                noise(x,y,z) : smooth random value between -1 and 1
 #                fbm(x,y,z)   : the same in several layers (clouds, patches)
+#                rand(n,seed) : random value between 0 and 1 for the whole number n (always the same)
 #    You can also call the [function] and [curve] sections defined here,
 #    and use the names from the [variables] section.
 #    Where a plain number is expected (e.g. a position), you can write
@@ -750,9 +751,7 @@ value = cabin_side(x, y, z) > 0.8 - m / 0.75 and y > sill - m and y < top + m an
 
 # --- trees: each tree k gets "random" values (always the same ones)
 
-[function rand]                 # pseudo-random number between 0 and 1, from n and a seed
-args = n seed
-value = mod(sin(n * 12.9898 + seed * 78.233) * 43758.5453, 1)
+# rand(n, seed), built in: a random number between 0 and 1 for the whole number n.
 
 # Trees grow in groves: tree k belongs to grove floor(k / 6)
 # and is placed randomly around its center.

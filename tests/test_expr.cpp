@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "core/formula.h"
 #include "helpers.h"
 
 using Catch::Matchers::ContainsSubstring;
@@ -52,6 +53,28 @@ TEST_CASE("Noise is smooth, bounded and repeatable", "[expr]") {
     const double f = eval("fbm(0.3, 0.7, 1.1)");
     CHECK(f >= -2);
     CHECK(f <= 2);
+}
+
+TEST_CASE("Random numbers of the formulas depend on whole numbers only", "[expr]") {
+    const double a = eval("rand(7, 3)");
+    CHECK(a == eval("rand(7.9, 3.2)"));  // the whole numbers are what count
+    CHECK(a != eval("rand(8, 3)"));
+    CHECK(a != eval("rand(7, 4)"));
+    CHECK(eval("rand(-1, 0)") != eval("rand(0, 0)"));
+    // Spread evenly over 0..1, and a multiple of 2^-24: single precision holds it exactly.
+    int in_bucket[10] = {};
+    double sum = 0;
+    for (int n = 0; n < 10000; ++n) {
+        const double v = expr::random_of(n, 31);
+        REQUIRE(v >= 0);
+        REQUIRE(v < 1);
+        REQUIRE(static_cast<double>(static_cast<float>(v)) == v);
+        ++in_bucket[static_cast<int>(v * 10)];
+        sum += v;
+    }
+    CHECK_THAT(sum / 10000, WithinAbs(0.5, 0.01));
+    for (const int count : in_bucket) CHECK(std::abs(count - 1000) < 130);
+    CHECK(eval("rand(1e12, 0)") == 0);  // too large to be a whole number of the machine
 }
 
 TEST_CASE("Variables, functions and curves of the scene file", "[expr][config]") {

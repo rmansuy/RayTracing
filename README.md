@@ -93,7 +93,7 @@ The two photo textures in [`data/textures/`](data/textures) (road surface and co
 
 ## Scene format
 
-The file is split into `[type name]` sections holding `key = value` lines. Values can be formulas (`sin`, `noise`, `fbm`, `smoothstep`, functions and curves defined in the file, etc.). The header of [`data/scene.txt`](data/scene.txt) documents the whole format. An excerpt:
+The file is split into `[type name]` sections holding `key = value` lines. Values can be formulas (`sin`, `noise`, `fbm`, `rand`, `smoothstep`, functions and curves defined in the file, etc.). The header of [`data/scene.txt`](data/scene.txt) documents the whole format. An excerpt:
 
 ```ini
 [variables]
@@ -166,7 +166,7 @@ Nothing above needs it. The GPU programs use the [wgpu-native](https://github.co
 
 How it is laid out: `src/gpu/` turns the scene into tables of plain numbers and walks them on the processor (no library needed, covered by the unit tests); `gpu/` holds the shaders (`.wgsl`) and the programs that run them, each shader following the processor's walk step by step so that the two can be compared ray by ray. The formulas of the scene file are translated into the shading language when the scene is loaded (`src/gpu/formula_wgsl`): run one instruction at a time, as the processor does, they made the graphics processor about six times slower (`GPU_INTERPRET=1` brings that back, to check one against the other).
 
-The graphics processor computes in single precision, the engine in double. The pictures match, except where a formula of the scene needs more digits than single precision has: `sin(n) * 43758.5453`, the usual trick to draw a random number, gives another draw there (in the night scene, other windows of the depot are lit).
+The graphics processor computes in single precision, the engine in double, and the pictures match. The random numbers of the formulas (`rand`) are made from whole numbers only, so that both draw exactly the same ones: the usual trick, `sin(n) * 43758.5453`, needs more digits than single precision has.
 
 ## Code layout
 

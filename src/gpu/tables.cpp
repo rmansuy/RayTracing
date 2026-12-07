@@ -194,6 +194,7 @@ float call_builtin(std::uint32_t id, const float* a) {
         case expr::kRad: return a[0] * 0.017453292519943295f;
         case expr::kNoise: return noise3(a[0], a[1], a[2]);
         case expr::kFbm: return fbm3(a[0], a[1], a[2]);
+        case expr::kRand: return static_cast<float>(expr::random_of(a[0], a[1]));  // integers: the same in float
     }
     return 0;
 }

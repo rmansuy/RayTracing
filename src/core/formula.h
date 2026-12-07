@@ -101,11 +101,12 @@ inline constexpr BuiltinInfo kBuiltins[] = {
     {"rad", 1, "degrees to radians"},
     {"noise", 3, "smooth random value in -1..1 at the point (x, y, z)"},
     {"fbm", 3, "cloud-like noise in about -1..1: several layers of noise(x, y, z)"},
+    {"rand", 2, "rand(n, seed): random number in 0..1 for the whole number n, always the same one"},
 };
 
 enum BuiltinId {
     kAbs, kSqrt, kSq, kPow, kExp, kLog, kSin, kCos, kTan, kAsin, kAcos, kAtan, kAtan2, kHypot,
-    kMin, kMax, kClamp, kFloor, kCeil, kRound, kSign, kSpow, kSmoothstep, kMix, kIf, kMod, kRad, kNoise, kFbm
+    kMin, kMax, kClamp, kFloor, kCeil, kRound, kSign, kSpow, kSmoothstep, kMix, kIf, kMod, kRad, kNoise, kFbm, kRand
 };
 
 // Gradient ("Perlin") noise: smooth, repeatable pseudo-random values in -1..1.
@@ -116,6 +117,21 @@ inline std::uint32_t lattice_hash(std::int32_t x, std::int32_t y, std::int32_t z
     h *= 0x5bd1e995u;
     h ^= h >> 15;
     return h;
+}
+
+// A random number in 0..1 for the whole numbers n and seed (rounded down), always the
+// same one. Integers only, and 24 bits: the graphics processor, which computes in single
+// precision, gets exactly the same numbers.
+inline std::uint32_t mix_bits(std::uint32_t v) {  // PCG hash (www.pcg-random.org)
+    const std::uint32_t state = v * 747796405u + 2891336453u;
+    const std::uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+inline double random_of(double n, double seed) {
+    if (!(std::fabs(n) < 1e9 && std::fabs(seed) < 1e9)) return 0;  // also rejects NaN
+    const auto whole = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(n)));
+    const auto salt = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(seed)));
+    return (mix_bits(whole ^ mix_bits(salt + 0x9e3779b9u)) >> 8) * (1.0 / 16777216.0);
 }
 
 inline double lattice_gradient(std::uint32_t h, double x, double y, double z) {
@@ -188,6 +204,7 @@ inline double call_builtin(int id, const double* a) {
         case kRad: return a[0] * (std::numbers::pi / 180.0);
         case kNoise: return noise3(a[0], a[1], a[2]);
         case kFbm: return fbm3(a[0], a[1], a[2]);
+        case kRand: return random_of(a[0], a[1]);
     }
     return 0;
 }

@@ -56,6 +56,7 @@ std::string builtin(std::uint32_t id, const std::string& a, const std::string& b
         case expr::kRad: return "(" + a + " * 0.017453292519943295)";
         case expr::kNoise: return "noise3(" + a + ", " + b + ", " + c + ")";
         case expr::kFbm: return "fbm3(" + a + ", " + b + ", " + c + ")";
+        case expr::kRand: return "random_of(" + a + ", " + b + ")";
     }
     throw std::runtime_error("formula: unknown builtin");
 }
