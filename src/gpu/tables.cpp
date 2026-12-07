@@ -419,6 +419,7 @@ Tables flatten(const World& world) {
     t.sun_size = static_cast<float>(world.sun.size);
     t.min_contribution = static_cast<float>(world.settings.min_contribution);
     t.bounce_limit = static_cast<float>(world.settings.bounce_limit);
+    t.lamp_rays = static_cast<std::uint32_t>(world.settings.lamp_rays);
     t.bounces = static_cast<std::uint32_t>(world.settings.bounces);
     const HdrImage& photo = world.sky.image();
     if (photo.width > 0) {

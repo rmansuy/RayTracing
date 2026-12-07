@@ -299,6 +299,50 @@ void receive(const Spot& s, float width2, const F3& towards, float facing, const
     }
 }
 
+// How much of the light coming from `towards` the surface sends back (as the `weigh`
+// functions of the engine); `gain` is the brightest color of a matte surface.
+float weigh(const Spot& s, float gain, float width2, const F3& towards, float facing) {
+    if (width2 >= 0) {
+        const float seen = dot(-s.dir, s.n);
+        const float tilt = dot(s.n, unit(towards - s.dir));
+        const float spread = tilt * tilt * (width2 - 1) + 1;
+        const float facets = width2 / (kPi * spread * spread);
+        return facets * facets_visible(width2, seen) * facets_visible(width2, facing) / (4 * seen);
+    }
+    const Material& m = s.m;
+    const F3 halfway = unit(towards - s.dir);
+    float sent = facing * gain;
+    if (m.specular > 0) sent += m.specular * std::pow(std::max(0.0f, dot(s.n, halfway)), m.specular_power);
+    if (m.flakes > 0) {
+        const float aligned = std::max(0.0f, dot(flake_normal(m, s.local, s.n), halfway));
+        sent += m.flakes * std::pow(aligned, m.flake_power) * brightest(F3(m.flake_color));
+    }
+    return sent;
+}
+
+// A random point of a lamp seen from the surface (as Aim).
+struct Aim {
+    F3 towards;
+    float facing = 0, distance = 0, share = 0;
+    bool lit = false;
+};
+
+Aim aim(const Spot& s, const Lamp& lamp, float gain, Rng& rng) {
+    Aim a;
+    const F3 ball = random_in_ball(rng);
+    const F3 to_lamp = F3(lamp.position) + s.ray.time * F3(lamp.shift) + lamp.radius * ball - s.above;
+    a.distance = std::sqrt(dot(to_lamp, to_lamp));
+    if (a.distance < 1e-6f) return a;
+    a.towards = (1 / a.distance) * to_lamp;
+    a.facing = dot(s.n, a.towards);
+    if (a.facing <= 0) return a;
+    a.share = beam(lamp, -a.towards) / std::max(a.distance * a.distance, lamp.radius * lamp.radius);
+    if (a.share <= 0) return a;
+    // Lamps too far or too weak to matter here are not tested for shadows.
+    a.lit = a.facing * a.share * brightest(F3(lamp.power)) * gain >= 1e-4f;
+    return a;
+}
+
 Received each_light(const Spot& s, float gain, float width2, Rng& rng) {
     const Tables& tables = s.tables;
     const Lighting& l = tables.lighting;
@@ -317,23 +361,36 @@ Received each_light(const Spot& s, float gain, float width2, Rng& rng) {
                        visibility(tables, origin, towards_sun, time, kFar);
         if (brightest(sun) > 0) receive(s, width2, sun_direction, facing_sun, sun, r);
     }
+    // With more lamps than lamp_rays, they get their shadow ray by chance (as each_light).
+    const std::uint32_t rays = tables.tracing.lamp_rays;
+    const bool choose = rays > 0 && l.lamp_count > rays;
+    Rng again = rng;
+    float total = 0;
+    if (choose) {
+        for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
+            const Lamp& lamp = tables.lamps[k];
+            const Aim a = aim(s, lamp, gain, rng);
+            if (a.lit) total += weigh(s, gain, width2, a.towards, a.facing) * a.share * brightest(F3(lamp.power));
+        }
+    }
     for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
         const Lamp& lamp = tables.lamps[k];
-        const F3 ball = random_in_ball(rng);
-        const F3 to_lamp = F3(lamp.position) + time * F3(lamp.shift) + lamp.radius * ball - origin;
-        const float distance = std::sqrt(dot(to_lamp, to_lamp));
-        if (distance < 1e-6f) continue;
-        const F3 towards = (1 / distance) * to_lamp;
-        const float facing = dot(n, towards);
-        if (facing <= 0) continue;
-        float share = beam(lamp, -towards) / std::max(distance * distance, lamp.radius * lamp.radius);
-        if (share <= 0) continue;
-        // Lamps too far or too weak to matter here are not tested for shadows.
+        const Aim a = aim(s, lamp, gain, choose ? again : rng);
+        if (!a.lit) continue;
         const F3 power(lamp.power);
-        if (facing * share * brightest(power) * gain < 1e-4f) continue;
-        share *= fog_transmittance(l, origin, towards, distance);
-        const F3 in = (share * power) * visibility(tables, origin, towards, time, distance - lamp.radius);
-        if (brightest(in) > 0) receive(s, width2, towards, facing, in, r);
+        float share = a.share;
+        if (choose) {
+            const float chance =
+                std::min(1.0f, static_cast<float>(rays) * weigh(s, gain, width2, a.towards, a.facing) * share * brightest(power) / total);
+            if (!(chance > 0)) continue;
+            if (chance < 1) {
+                if (random_float(rng) >= chance) continue;
+                share /= chance;
+            }
+        }
+        share *= fog_transmittance(l, origin, a.towards, a.distance);
+        const F3 in = (share * power) * visibility(tables, origin, a.towards, time, a.distance - lamp.radius);
+        if (brightest(in) > 0) receive(s, width2, a.towards, a.facing, in, r);
     }
     return r;
 }
@@ -484,6 +541,37 @@ Scatter trace_clear(const Tables& tables, const Ray& ray, const Place& place, Rn
 
 // Light scattered towards the ray's origin by the fog over its first `distance` meters
 // (as fog_glow).
+// A point of the fog chosen near a lamp (as FogAim).
+struct FogAim {
+    F3 p, towards;
+    float d = 0, share = 0;
+    bool lit = false;
+};
+
+FogAim aim_fog(const Tables& tables, const Lamp& lamp, const Ray& ray, const F3& dir, float length, Rng& rng) {
+    const Lighting& l = tables.lighting;
+    const F3 origin(ray.origin);
+    FogAim a;
+    const F3 center = F3(lamp.position) + ray.time * F3(lamp.shift);
+    const float along = dot(center - origin, dir);
+    const F3 off = origin + along * dir - center;
+    const float away = std::max(std::sqrt(dot(off, off)), lamp.radius);
+    const float a0 = std::atan2(-along, away), a1 = std::atan2(length - along, away);
+    if (a1 - a0 < 1e-9f) return a;
+    const float t = along + away * std::tan(a0 + (a1 - a0) * random_float(rng));
+    a.p = origin + t * dir;
+    const F3 to_lamp = center - a.p;
+    a.d = std::sqrt(dot(to_lamp, to_lamp));
+    if (a.d < 1e-6f) return a;
+    a.towards = (1 / a.d) * to_lamp;
+    a.share = beam(lamp, -a.towards);
+    if (a.share <= 0) return a;
+    a.share *= fog_density_at(l, a.p.y) * fog_phase(l, dot(-a.towards, dir)) * (a1 - a0) / away *
+               std::exp(-fog_optical_depth(l, origin, dir, t) - fog_optical_depth(l, a.p, a.towards, a.d));
+    a.lit = a.share * brightest(F3(lamp.power)) >= 1e-5f;
+    return a;
+}
+
 F3 fog_glow(const Tables& tables, const Ray& ray, const F3& dir, float distance, bool with_lights, Rng& rng) {
     const Lighting& l = tables.lighting;
     const F3 origin(ray.origin), fog_color(l.fog_color);
@@ -493,27 +581,31 @@ F3 fog_glow(const Tables& tables, const Ray& ray, const F3& dir, float distance,
     F3 glow = (1 - transmitted) * (fog_color * F3(l.fog_ambient));
     if (!with_lights) return glow;
 
+    const std::uint32_t rays = tables.tracing.lamp_rays;
+    const bool choose = rays > 0 && l.lamp_count > rays;
+    Rng again = rng;
+    float total = 0;
+    if (choose) {
+        for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
+            const FogAim a = aim_fog(tables, tables.lamps[k], ray, dir, length, rng);
+            if (a.lit) total += a.share * brightest(F3(tables.lamps[k].power));
+        }
+    }
     for (std::uint32_t k = 0; k < l.lamp_count; ++k) {
         const Lamp& lamp = tables.lamps[k];
-        const F3 center = F3(lamp.position) + ray.time * F3(lamp.shift);
-        const float along = dot(center - origin, dir);
-        const F3 off = origin + along * dir - center;
-        const float away = std::max(std::sqrt(dot(off, off)), lamp.radius);
-        const float a0 = std::atan2(-along, away), a1 = std::atan2(length - along, away);
-        if (a1 - a0 < 1e-9f) continue;
-        const float t = along + away * std::tan(a0 + (a1 - a0) * random_float(rng));
-        const F3 p = origin + t * dir;
-        const F3 to_lamp = center - p;
-        const float d = std::sqrt(dot(to_lamp, to_lamp));
-        if (d < 1e-6f) continue;
-        const F3 towards = (1 / d) * to_lamp;
-        float share = beam(lamp, -towards);
-        if (share <= 0) continue;
-        share *= fog_density_at(l, p.y) * fog_phase(l, dot(-towards, dir)) * (a1 - a0) / away *
-                 std::exp(-fog_optical_depth(l, origin, dir, t) - fog_optical_depth(l, p, towards, d));
+        const FogAim a = aim_fog(tables, lamp, ray, dir, length, choose ? again : rng);
+        if (!a.lit) continue;
         const F3 power(lamp.power);
-        if (share * brightest(power) < 1e-5f) continue;
-        glow = glow + (share * (fog_color * power)) * visibility(tables, p, towards, ray.time, d - lamp.radius);
+        float share = a.share;
+        if (choose) {
+            const float chance = std::min(1.0f, static_cast<float>(rays) * share * brightest(power) / total);
+            if (!(chance > 0)) continue;
+            if (chance < 1) {
+                if (random_float(rng) >= chance) continue;
+                share /= chance;
+            }
+        }
+        glow = glow + (share * (fog_color * power)) * visibility(tables, a.p, a.towards, ray.time, a.d - lamp.radius);
     }
 
     const F3 sun_direction(l.sun_direction), sun_light(l.sun_light);

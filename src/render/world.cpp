@@ -41,6 +41,8 @@ TraceSettings TraceSettings::read(const Config& config) {
     const Section& lighting = config.get("lighting");
     t.bounces = lighting.integer("bounces", 2);
     t.bounce_limit = lighting.number("bounce_limit", 4.0);
+    t.lamp_rays = lighting.integer("lamp_rays", 0);
+    if (t.lamp_rays < 0) lighting.fail("lamp_rays", "must be 0 (every lamp) or more");
     return t;
 }
 

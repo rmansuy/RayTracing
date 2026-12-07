@@ -143,6 +143,8 @@ sun = 0.08              # moon intensity
 sun_softness = 0.5      # shadow edge softness (moon radius in degrees)
 bounces = 2             # light bounces followed between matte surfaces (sky, ground, car)
 bounce_limit = 2        # cap on blurry reflections and bounces: avoids isolated white dots
+lamp_rays = 4           # shadow rays sent to the lamps from each point, on average: the lamps that
+                        # matter most there always get one, the others by chance (0 = every lamp)
 
 [fog]                   # fog (optional: remove the section for clear air)
 density = 0.02          # fraction of light stopped per meter, at ground level

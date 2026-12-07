@@ -10,6 +10,7 @@
 #include "core/color.h"
 #include "core/sampling.h"
 #include "helpers.h"
+#include "scene/config.h"
 #include "render/camera.h"
 #include "render/integrator.h"
 #include "render/optics.h"
@@ -155,6 +156,30 @@ TEST_CASE("Shadows of moving objects and through holes", "[shading][motion]") {
     CHECK(visibility(holed, {1, 0.001, 1}, {0, 1, 0}, 0).x == 0);
 }
 
+TEST_CASE("Lamps chosen by chance bring the same light on average", "[shading][lights]") {
+    // Ten lamps of different strengths around a matte floor, a glossy patch and fog: with
+    // lamp_rays = 2, most points send shadow rays to only some of them.
+    std::string lamps;
+    for (int k = 0; k < 10; ++k)
+        lamps += "[light lamp" + std::to_string(k) + "]\nposition = " + std::to_string(-9 + 2 * k) + " " +
+                 std::to_string(1 + k % 3) + " " + std::to_string(k % 2 == 0 ? 2 : -3) + "\nintensity = " +
+                 std::to_string(2 + 3 * k) + "\ncolor = 1 0.9 0.8\nradius = 0.1\n";
+    const std::string scene = kMinimalScene + kFloor + lamps +
+                              "[material wet]\ntype = paint\ncolor = 0.2 0.2 0.2\nshine = 0.05\nroughness = 0.3\n"
+                              "[box patch]\nmin = 1 0 -1\nmax = 3 0.01 1\nmaterial = wet\n"
+                              "[fog]\ndensity = 0.05\nrange = 30\nambient = 0 0 0\n";
+    const World every = world_of(scene);
+    const World chosen = world_of(with(scene, "sun = 0", "sun = 0\nlamp_rays = 2"));
+    REQUIRE(chosen.settings.lamp_rays == 2);
+    const Point3 eye{-6, 2, 0};
+    for (const Point3& target : {Point3{-4, 0, 0.5}, Point3{2, 0, 0}, Point3{6, 0, -1}, Point3{0, 3, 8}}) {
+        const Color a = seen(every, eye, target - eye, 20000), b = seen(chosen, eye, target - eye, 20000);
+        CHECK(a.x > 0.01);
+        CHECK_THAT(b.x / a.x, WithinAbs(1, 0.03));
+        CHECK_THAT(b.z / a.z, WithinAbs(1, 0.03));
+    }
+}
+
 TEST_CASE("Trace settings and sun come from [render], [sky] and [lighting]", "[world]") {
     const TraceSettings t = TraceSettings::read(load_text(kMinimalScene));
     CHECK(t.max_depth == 8);
@@ -162,6 +187,8 @@ TEST_CASE("Trace settings and sun come from [render], [sky] and [lighting]", "[w
     CHECK(t.min_contribution == 0.01);  // default
     CHECK(t.bounces == 0);
     CHECK(t.bounce_limit == 4);  // default
+    CHECK(t.lamp_rays == 0);     // default: a shadow ray to every lamp
+    CHECK_THROWS_AS(TraceSettings::read(load_text(with(kMinimalScene, "sun = 0", "sun = 0\nlamp_rays = -1"))), ConfigError);
     const World w = world_of(with(with(kMinimalScene, "sun = 0", "sun = 2\nsun_softness = 1"), "sun_direction = 0 1 0",
                                   "sun_direction = 0 3 4"));
     CHECK_THAT(w.sun.direction.z, WithinAbs(0.8, 1e-12));

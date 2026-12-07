@@ -28,7 +28,7 @@ struct Tracing {
     sun_color: vec3f, sun_glow: f32,
     sun_size: f32, min_contribution: f32, bounce_limit: f32, bounces: u32,
     sky_program: u32, sky_first: u32, sky_width: u32, sky_height: u32,
-    sky_rotation: f32, sky_strength: f32, sky_limit: f32,
+    sky_rotation: f32, sky_strength: f32, sky_limit: f32, lamp_rays: u32,
 }
 
 @group(0) @binding(17) var<storage, read> lamps: array<Lamp>;
@@ -383,6 +383,55 @@ fn receive(r: ptr<function, Received>, s: Spot, width2: f32, towards: vec3f, fac
     }
 }
 
+// How much of the light coming from `towards` the surface sends back (as gpu::weigh);
+// `gain` is the brightest color of a matte surface.
+fn weigh(s: Spot, gain: f32, width2: f32, towards: vec3f, facing: f32) -> f32 {
+    let n = s.hit.normal;
+    if (width2 >= 0.0) {
+        let seen = dot(-s.dir, n);
+        let tilt = dot(n, unit(towards - s.dir));
+        let spread = tilt * tilt * (width2 - 1.0) + 1.0;
+        let facets = width2 / (PI * spread * spread);
+        return facets * facets_visible(width2, seen) * facets_visible(width2, facing) / (4.0 * seen);
+    }
+    let m = materials[s.hit.material];
+    let halfway = unit(towards - s.dir);
+    var sent = facing * gain;
+    if (m.specular > 0.0) { sent += m.specular * power(max(0.0, dot(n, halfway)), m.specular_power); }
+    if (m.flakes > 0.0) {
+        let aligned = max(0.0, dot(flake_normal(s.hit.material, s.hit.local, n), halfway));
+        sent += m.flakes * power(aligned, m.flake_power) * brightest(m.flake_color);
+    }
+    return sent;
+}
+
+// A random point of the lamp k seen from the surface (as gpu::aim).
+struct Aim { towards: vec3f, facing: f32, distance: f32, share: f32, lit: bool }
+
+fn aim(s: Spot, k: u32, gain: f32, rng: ptr<function, Rng>) -> Aim {
+    let lamp = lamps[k];
+    var a = Aim(vec3f(0.0), 0.0, 0.0, 0.0, false);
+    var ball: vec3f;
+    loop {
+        let bx = 2.0 * random_float(rng) - 1.0;
+        let by = 2.0 * random_float(rng) - 1.0;
+        let bz = 2.0 * random_float(rng) - 1.0;
+        ball = vec3f(bx, by, bz);
+        if (dot(ball, ball) < 1.0) { break; }
+    }
+    let to_lamp = lamp.position + s.time * lamp.shift + lamp.radius * ball - s.above;
+    a.distance = sqrt(dot(to_lamp, to_lamp));
+    if (a.distance < 1e-6) { return a; }
+    a.towards = (1.0 / a.distance) * to_lamp;
+    a.facing = dot(s.hit.normal, a.towards);
+    if (a.facing <= 0.0) { return a; }
+    a.share = beam(k, -a.towards) / max(a.distance * a.distance, lamp.radius * lamp.radius);
+    if (a.share <= 0.0) { return a; }
+    // Lamps too far or too weak to matter here are not tested for shadows.
+    a.lit = a.facing * a.share * brightest(lamp.power) * gain >= 1e-4;
+    return a;
+}
+
 // The sun and every lamp lighting the surface, shadows and fog included. `gain`: the
 // most the surface can send back of the light of a lamp (lamps too far or too weak to
 // matter are skipped).
@@ -406,29 +455,34 @@ fn each_light(s: Spot, gain: f32, width2: f32, rng: ptr<function, Rng>) -> Recei
                   visibility(origin, towards_sun, s.time, FAR);
         if (brightest(sun) > 0.0) { receive(&received, s, width2, lighting.sun_direction, facing_sun, sun); }
     }
-    // Every lamp, aimed at a random point of its ball.
-    for (var k = 0u; k < lighting.lamp_count; k++) {
-        let lamp = lamps[k];
-        var ball: vec3f;
-        loop {
-            let bx = 2.0 * random_float(rng) - 1.0;
-            let by = 2.0 * random_float(rng) - 1.0;
-            let bz = 2.0 * random_float(rng) - 1.0;
-            ball = vec3f(bx, by, bz);
-            if (dot(ball, ball) < 1.0) { break; }
+    // Every lamp, aimed at a random point of its ball. With more lamps than lamp_rays,
+    // they get their shadow ray by chance (as each_light of the engine).
+    let rays = tracing.lamp_rays;
+    let choose = rays > 0u && lighting.lamp_count > rays;
+    var again = *rng;
+    var total = 0.0;
+    if (choose) {
+        for (var k = 0u; k < lighting.lamp_count; k++) {
+            let a = aim(s, k, gain, rng);
+            if (a.lit) { total += weigh(s, gain, width2, a.towards, a.facing) * a.share * brightest(lamps[k].power); }
         }
-        let to_lamp = lamp.position + s.time * lamp.shift + lamp.radius * ball - origin;
-        let distance = sqrt(dot(to_lamp, to_lamp));
-        if (distance < 1e-6) { continue; }
-        let towards = (1.0 / distance) * to_lamp;
-        let facing = dot(n, towards);
-        if (facing <= 0.0) { continue; }
-        var share = beam(k, -towards) / max(distance * distance, lamp.radius * lamp.radius);
-        if (share <= 0.0) { continue; }
-        if (facing * share * brightest(lamp.power) * gain < 1e-4) { continue; }
-        share *= fog_transmittance(origin, towards, distance);
-        let in = (share * lamp.power) * visibility(origin, towards, s.time, distance - lamp.radius);
-        if (brightest(in) > 0.0) { receive(&received, s, width2, towards, facing, in); }
+    }
+    for (var k = 0u; k < lighting.lamp_count; k++) {
+        var a: Aim;
+        if (choose) { a = aim(s, k, gain, &again); } else { a = aim(s, k, gain, rng); }
+        if (!a.lit) { continue; }
+        var share = a.share;
+        if (choose) {
+            let chance = min(1.0, f32(rays) * weigh(s, gain, width2, a.towards, a.facing) * share * brightest(lamps[k].power) / total);
+            if (!(chance > 0.0)) { continue; }
+            if (chance < 1.0) {
+                if (random_float(rng) >= chance) { continue; }
+                share /= chance;
+            }
+        }
+        share *= fog_transmittance(origin, a.towards, a.distance);
+        let in = (share * lamps[k].power) * visibility(origin, a.towards, s.time, a.distance - lamps[k].radius);
+        if (brightest(in) > 0.0) { receive(&received, s, width2, a.towards, a.facing, in); }
     }
     return received;
 }
@@ -564,6 +618,35 @@ fn trace_clear(ray: Ray, place: Place, look: bool, rng: ptr<function, Rng>) -> F
     return Found(surface, distance, true, seen);
 }
 
+// A point of the fog chosen near the lamp k, and the light it would scatter back along
+// the ray if nothing stood between it and the lamp (as gpu::aim_fog).
+struct FogAim { p: vec3f, towards: vec3f, d: f32, share: f32, lit: bool }
+
+fn aim_fog(k: u32, ray: Ray, dir: vec3f, length: f32, rng: ptr<function, Rng>) -> FogAim {
+    let lamp = lamps[k];
+    var a = FogAim(vec3f(0.0), vec3f(0.0), 0.0, 0.0, false);
+    let center = lamp.position + ray.time * lamp.shift;
+    let along = dot(center - ray.origin, dir);
+    let off = ray.origin + along * dir - center;
+    let away = max(sqrt(dot(off, off)), lamp.radius);
+    let a0 = atan2(-along, away);
+    let a1 = atan2(length - along, away);
+    if (a1 - a0 < 1e-9) { return a; }
+    let t = along + away * tan(a0 + (a1 - a0) * random_float(rng));
+    a.p = ray.origin + t * dir;
+    let to_lamp = center - a.p;
+    a.d = sqrt(dot(to_lamp, to_lamp));
+    if (a.d < 1e-6) { return a; }
+    a.towards = (1.0 / a.d) * to_lamp;
+    a.share = beam(k, -a.towards);
+    if (a.share <= 0.0) { return a; }
+    // light at p / chance of p: the 1/d^2 of the lamp cancels against the sampling.
+    a.share *= fog_density_at(a.p.y) * fog_phase(dot(-a.towards, dir)) * (a1 - a0) / away *
+               exp(-fog_optical_depth(ray.origin, dir, t) - fog_optical_depth(a.p, a.towards, a.d));
+    a.lit = a.share * brightest(lamp.power) >= 1e-5;
+    return a;
+}
+
 // Light scattered towards the ray's origin by the fog lying over its first `distance`
 // meters. Lamps: one point per lamp, chosen near the lamp (equiangular sampling), which
 // keeps the halos smooth. Sun: one point chosen evenly along the ray.
@@ -574,28 +657,30 @@ fn fog_glow(ray: Ray, dir: vec3f, distance: f32, with_lights: bool, rng: ptr<fun
     var glow = (1.0 - transmitted) * (lighting.fog_color * lighting.fog_ambient);
     if (!with_lights) { return glow; }
 
+    let rays = tracing.lamp_rays;
+    let choose = rays > 0u && lighting.lamp_count > rays;
+    var again = *rng;
+    var total = 0.0;
+    if (choose) {
+        for (var k = 0u; k < lighting.lamp_count; k++) {
+            let a = aim_fog(k, ray, dir, length, rng);
+            if (a.lit) { total += a.share * brightest(lamps[k].power); }
+        }
+    }
     for (var k = 0u; k < lighting.lamp_count; k++) {
-        let lamp = lamps[k];
-        let center = lamp.position + ray.time * lamp.shift;
-        let along = dot(center - ray.origin, dir);
-        let off = ray.origin + along * dir - center;
-        let away = max(sqrt(dot(off, off)), lamp.radius);
-        let a0 = atan2(-along, away);
-        let a1 = atan2(length - along, away);
-        if (a1 - a0 < 1e-9) { continue; }
-        let t = along + away * tan(a0 + (a1 - a0) * random_float(rng));
-        let p = ray.origin + t * dir;
-        let to_lamp = center - p;
-        let d = sqrt(dot(to_lamp, to_lamp));
-        if (d < 1e-6) { continue; }
-        let towards = (1.0 / d) * to_lamp;
-        var share = beam(k, -towards);
-        if (share <= 0.0) { continue; }
-        // light at p / chance of p: the 1/d^2 of the lamp cancels against the sampling.
-        share *= fog_density_at(p.y) * fog_phase(dot(-towards, dir)) * (a1 - a0) / away *
-                 exp(-fog_optical_depth(ray.origin, dir, t) - fog_optical_depth(p, towards, d));
-        if (share * brightest(lamp.power) < 1e-5) { continue; }
-        glow += (share * (lighting.fog_color * lamp.power)) * visibility(p, towards, ray.time, d - lamp.radius);
+        var a: FogAim;
+        if (choose) { a = aim_fog(k, ray, dir, length, &again); } else { a = aim_fog(k, ray, dir, length, rng); }
+        if (!a.lit) { continue; }
+        var share = a.share;
+        if (choose) {
+            let chance = min(1.0, f32(rays) * share * brightest(lamps[k].power) / total);
+            if (!(chance > 0.0)) { continue; }
+            if (chance < 1.0) {
+                if (random_float(rng) >= chance) { continue; }
+                share /= chance;
+            }
+        }
+        glow += (share * (lighting.fog_color * lamps[k].power)) * visibility(a.p, a.towards, ray.time, a.d - lamps[k].radius);
     }
 
     if (brightest(lighting.sun_light) > 0.0) {

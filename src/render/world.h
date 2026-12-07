@@ -22,6 +22,7 @@ struct TraceSettings {
     double min_contribution = 0.01; // rays that would change the pixel by less than this are not traced
     int bounces = 2;                // how many times the light of the sky is followed from matte surface to matte surface
     double bounce_limit = 4;        // brightest light a bounce can bring (avoids isolated white dots)
+    int lamp_rays = 0;              // shadow rays sent to the lamps from a point, on average (0: one to every lamp)
 
     static TraceSettings read(const Config& config);
 };

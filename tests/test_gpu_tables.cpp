@@ -457,6 +457,24 @@ TEST_CASE("The tracer on the tables follows reflections, glass, bounces and fog 
     for (int k = 0; k < 3; ++k) CHECK_THAT(ratio[k], WithinAbs(1, 0.002));
 }
 
+TEST_CASE("The tracer on the tables chooses the lamps as the engine", "[gpu][light]") {
+    // Eight more lamps, and two shadow rays on average for each point: the lamps are drawn
+    // with the same random numbers on both sides.
+    std::string scene = scene_with_everything();
+    for (int k = 0; k < 8; ++k)
+        scene += "[light extra" + std::to_string(k) + "]\nposition = " + std::to_string(-4 + k) + " " +
+                 std::to_string(0.5 + 0.3 * (k % 3)) + " " + std::to_string(k % 2 == 0 ? 1.5 : -1.5) +
+                 "\nintensity = " + std::to_string(1 + k) + "\ncolor = 1 0.8 0.6\nradius = 0.05\n";
+    scene.replace(scene.find("bounce_limit = 3\n"), 17, "bounce_limit = 3\nlamp_rays = 2\n");
+    Color ratio;
+    int lit = 0;
+    const double differ = compare_tracers(scene, 96, 64, 4, ratio, lit);
+    CHECK(lit > 96 * 64 * 4 * 9 / 10);
+    // A rounding may now also change which lamps are tested: a little more room.
+    CHECK(differ < 0.01);
+    for (int k = 0; k < 3; ++k) CHECK_THAT(ratio[k], WithinAbs(1, 0.005));
+}
+
 TEST_CASE("The sums of the samples give the picture and the guides of the engine", "[gpu][light]") {
     const int width = 64, height = 40, samples = 9;
     const Config config = load_text(scene_with_everything());

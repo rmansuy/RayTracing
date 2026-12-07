@@ -218,9 +218,10 @@ int run(int argc, char* argv[]) {
         return 1;
     }
     std::printf("Picture written to %s\n", output);
-    // Samples on the edge of an object or of a shadow may fall on either side; more
-    // than that would be a fault.
-    return checked == 0 || static_cast<double>(apart) <= checked_rays / 100 ? 0 : 1;
+    // Samples on the edge of an object or of a shadow may fall on either side, and a
+    // rounding may change which lamps get a shadow ray (about 2 % at night); more than
+    // that would be a fault.
+    return checked == 0 || static_cast<double>(apart) <= 0.03 * checked_rays ? 0 : 1;
 }
 
 }  // namespace

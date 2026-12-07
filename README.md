@@ -82,7 +82,7 @@ To print the value of a formula written with the names defined in the scene:
 - **Geometry**: planes, boxes, ellipsoids, tori, cylinders and parametric surfaces (x, y, z as formulas of u, v), all turned into triangles. A bounding volume hierarchy (BVH, built with the surface area heuristic) keeps intersection tests fast with more than a million triangles.
 - **Materials**: matte, metal, solid glass, thin glass, varnished paint (with metallic flakes), emissive. Reflections go from mirror-sharp to frosted with one `roughness` setting (GGX microfacets), which also draws the glints of the lamps on a wet road. Any material can have a colour texture and a surface relief (*bump*) given by formulas. Photo textures (PNG files, read by a decoder written for the project) can be laid on any material or used inside the formulas.
 - **Regions**: a formula changes the material of part of an object or cuts a hole in it (windows, air intakes, road markings, puddles, helmet visor).
-- **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces.
+- **Lighting**: sun or moon with soft shadows, sky given by formulas or by an equirectangular HDR photo, point lights and spotlights (headlights with a sharp low-beam cut-off, street lamps), indirect light bouncing between surfaces. With many lamps, `lamp_rays` in `[lighting]` sends shadow rays to only a few of them from each point, on average: the lamps that matter most there always get one, the others by chance, and count for more when they do, so that the light stays right on average (the night scene: 4 rays instead of 30, a third less time for the same grain).
 - **Fog**: light is attenuated along every ray, with a density that can decrease with altitude; the fog scatters the light of the lamps (halos, light cones), of the moon and of the sky.
 - **Camera**: depth of field and motion blur: objects can slide (`shift`) or spin (`spin`) during the exposure.
 - **Image**: edge-preserving denoiser, exposure, bloom around bright lights, diffraction star rays, "HDR photo" look (local contrast, saturation), film-like tone curve.
@@ -137,7 +137,7 @@ make test
 | `tests/test_lights.cpp`    | lamps (spotlights, cut-off, repeated, moving), fog settings, `.hdr` files, sky from a photo |
 | `tests/test_lighting.cpp`  | random sampling, Fresnel, refraction, lamp beams and cut-off, fog (against numerical integration), image filters, denoiser |
 | `tests/test_png.cpp`       | PNG reader: every pixel format and kind of compressed block (small files written by `tests/data/make_png.py`), damaged files, pictures used in the scene file |
-| `tests/test_shading.cpp`   | the path tracer on tiny scenes with a known answer: lamp light, shadows, sun highlights, flakes, window panes, fog glow, camera and depth of field |
+| `tests/test_shading.cpp`   | the path tracer on tiny scenes with a known answer: lamp light, lamps chosen by chance, shadows, sun highlights, flakes, window panes, fog glow, camera and depth of field |
 | `tests/test_image.cpp`     | HDR look, bloom, diffraction rays, lens defects, film grain, development settings and chain, PPM files |
 | `tests/test_end_to_end.cpp` | whole renders: white furnace (a white ball under an even sky must vanish exactly: no light lost or created), same image whatever the number of threads, small reference scene compared with `tests/data/reference.ppm` |
 

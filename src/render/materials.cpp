@@ -71,12 +71,45 @@ Vec3 flake_normal(const Material& m, const Point3& p, const Vec3& n) {
     return unit_vector(n + m.flake_spread * Vec3{random(101), random(2003), random(30011)});
 }
 
+// A random point of a lamp seen from the surface: is it worth a shadow ray, and how much
+// of its light would arrive without shadow or fog.
+struct Aim {
+    Vec3 towards;      // unit vector to the point
+    double facing = 0; // cosine of its angle with the normal
+    double distance = 0;
+    double share = 0;  // of the lamp's power
+    bool lit = false;
+};
+
+Aim aim(const Surface& s, const Lamp& lamp, double gain, Rng& rng) {
+    Aim a;
+    const Point3 target = lamp.position + s.ray.time * lamp.shift + lamp.radius * random_in_unit_sphere(rng);
+    const Vec3 to_lamp = target - s.above;
+    a.distance = to_lamp.length();
+    if (a.distance < 1e-6) return a;
+    a.towards = to_lamp / a.distance;
+    a.facing = dot(s.hit.normal, a.towards);
+    if (a.facing <= 0) return a;
+    a.share = lamp.beam(-a.towards) / std::max(a.distance * a.distance, lamp.radius * lamp.radius);
+    if (a.share <= 0) return a;
+    // Lamps too far or too weak to matter here are not tested for shadows.
+    a.lit = a.facing * a.share * brightest(lamp.power) * gain >= 1e-4;
+    return a;
+}
+
 // Calls use(towards, facing, in) for the sun and each lamp lighting the surface: `towards`
 // is the unit vector to the light, `facing` the cosine of its angle with the normal and
 // `in` the light arriving, shadows and fog included. `gain`: the most the surface can
 // send back of the light of a lamp (lamps too far or too weak to matter are skipped).
-template <class Use>
-void each_light(const Surface& s, double gain, Use&& use) {
+//
+// With more lamps than `lamp_rays`, not every lamp gets a shadow ray: each one gets it
+// with a chance in proportion to what it would bring here, `weigh(towards, facing)`
+// (how much of the light coming from there the surface sends back) times the light
+// arriving, so that `lamp_rays` rays are sent on average. The lamps that bring the
+// most are always tested; the others, when they are, count for 1 / their chance, which
+// keeps the light right on average.
+template <class Weigh, class Use>
+void each_light(const Surface& s, double gain, Weigh&& weigh, Use&& use) {
     const World& world = s.world;
     const Vec3& n = s.hit.normal;
     const Point3& origin = s.above;
@@ -93,21 +126,33 @@ void each_light(const Surface& s, double gain, Use&& use) {
         if (brightest(sun) > 0) use(world.sun.direction, facing_sun, sun);
     }
 
+    // To choose, all the lamps are aimed at first, to know what they would bring in all;
+    // then aimed at again at the same points (`again` replays the same random numbers).
+    const int rays = world.settings.lamp_rays;
+    const bool choose = rays > 0 && world.lamps.size() > static_cast<std::size_t>(rays);
+    Rng again = s.rng;
+    double total = 0;
+    if (choose) {
+        for (const Lamp& lamp : world.lamps) {
+            const Aim a = aim(s, lamp, gain, s.rng);
+            if (a.lit) total += weigh(a.towards, a.facing) * a.share * brightest(lamp.power);
+        }
+    }
     for (const Lamp& lamp : world.lamps) {
-        const Point3 target = lamp.position + time * lamp.shift + lamp.radius * random_in_unit_sphere(s.rng);
-        const Vec3 to_lamp = target - origin;
-        const double distance = to_lamp.length();
-        if (distance < 1e-6) continue;
-        const Vec3 towards = to_lamp / distance;
-        const double facing = dot(n, towards);
-        if (facing <= 0) continue;
-        double share = lamp.beam(-towards) / std::max(distance * distance, lamp.radius * lamp.radius);
-        if (share <= 0) continue;
-        // Lamps too far or too weak to matter here are not tested for shadows.
-        if (facing * share * brightest(lamp.power) * gain < 1e-4) continue;
-        share *= world.fog.transmittance(origin, towards, distance);
-        const Color in = (share * lamp.power) * visibility(world, origin, towards, time, distance - lamp.radius);
-        if (brightest(in) > 0) use(towards, facing, in);
+        const Aim a = aim(s, lamp, gain, choose ? again : s.rng);
+        if (!a.lit) continue;
+        double share = a.share;
+        if (choose) {
+            const double chance = std::min(1.0, rays * weigh(a.towards, a.facing) * share * brightest(lamp.power) / total);
+            if (!(chance > 0)) continue;
+            if (chance < 1) {
+                if (random_double(s.rng) >= chance) continue;
+                share /= chance;
+            }
+        }
+        share *= world.fog.transmittance(origin, a.towards, a.distance);
+        const Color in = (share * lamp.power) * visibility(world, origin, a.towards, time, a.distance - lamp.radius);
+        if (brightest(in) > 0) use(a.towards, a.facing, in);
     }
 }
 
@@ -121,12 +166,15 @@ Color direct_gloss(const Surface& s, double roughness) {
     const double width = std::max(0.02, roughness * roughness), width2 = width * width;
     Color sum{0, 0, 0};
     // The glint of a lamp can be far brighter than the lamp's light on a matte surface.
-    each_light(s, 1 / (kPi * width2), [&](const Vec3& towards, double facing, const Color& light) {
+    // Share of the light coming from `towards` sent towards the eye.
+    auto glint = [&](const Vec3& towards, double facing) {
         const double tilt = dot(n, unit_vector(towards - s.dir));  // cosine between the normal and the facet needed
         const double spread = tilt * tilt * (width2 - 1) + 1;
         const double facets = width2 / (kPi * spread * spread);     // how many facets are tilted that way
-        sum += (facets * facets_visible(width2, in) * facets_visible(width2, facing) / (4 * in)) * light;
-    });
+        return facets * facets_visible(width2, in) * facets_visible(width2, facing) / (4 * in);
+    };
+    each_light(s, 1 / (kPi * width2), glint,
+               [&](const Vec3& towards, double facing, const Color& light) { sum += glint(towards, facing) * light; });
     return sum;
 }
 
@@ -160,7 +208,18 @@ Scatter shade_diffuse(const Surface& s) {
         }
     };
 
-    each_light(s, brightest(albedo), receive);
+    // How much of the light coming from `towards` the surface sends back (to choose the lamps).
+    auto weigh = [&](const Vec3& towards, double facing) {
+        const Vec3 halfway = unit_vector(towards - dir);
+        double sent = facing * brightest(albedo);
+        if (m.specular > 0) sent += m.specular * std::pow(std::max(0.0, dot(n, halfway)), m.specular_power);
+        if (m.flakes > 0) {
+            const double aligned = std::max(0.0, dot(flake_normal(m, hit.local, n), halfway));
+            sent += m.flakes * std::pow(aligned, m.flake_power) * brightest(m.flake_color);
+        }
+        return sent;
+    };
+    each_light(s, brightest(albedo), weigh, receive);
 
     Scatter out;
     const double weight = path.weight * brightest(albedo);

@@ -175,7 +175,7 @@ struct Tracing {
     std::uint32_t sky_program;  // formula of the color of the sky, or kNothing: a photo...
     std::uint32_t sky_first, sky_width, sky_height;  // ...in the table of pixels
     float sky_rotation, sky_strength, sky_limit;
-    float unused = 0;
+    std::uint32_t lamp_rays;  // shadow rays sent to the lamps from a point, on average (0: one to every lamp)
 };
 
 struct Tables {
